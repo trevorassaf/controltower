@@ -25,7 +25,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${chakraPetch.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#030506] text-[#c4d5d8] selection:bg-[#f05630]/35 selection:text-white">
+      <body className="min-h-full flex flex-col bg-[#080b0e] text-[#c8dce2] selection:bg-[#ed6748]/35 selection:text-white">
         {children}
       </body>
     </html>

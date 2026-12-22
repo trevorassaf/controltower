@@ -32,14 +32,14 @@ export function TopCommandBar({
 
           {/* Signature geometric status glyphs: hollow teal square, hollow white square, mint bar */}
           <div className="hidden items-center gap-2 sm:flex" aria-hidden="true">
-            <span className="h-4 w-4 border-2 border-[#2ee0b8]/75" />
+            <span className="h-4 w-4 border-2 border-[#3cc9e8]/75" />
             <span className="h-4 w-4 border-2 border-[#b7c9cd]/65" />
-            <span className="h-4 w-1.5 bg-[#2ee0b8]" />
-            <span className="h-4 w-1 bg-[#2ee0b8]/35" />
+            <span className="h-4 w-1.5 bg-[#3cc9e8]" />
+            <span className="h-4 w-1 bg-[#3cc9e8]/35" />
           </div>
 
           {/* Minimalist Hairline Navigation Tabs */}
-          <nav className="flex flex-wrap items-center gap-1.5 border-l border-[#2ee0b8]/20 pl-3">
+          <nav className="flex flex-wrap items-center gap-1.5 border-l border-[#3cc9e8]/20 pl-3">
             {tabs.map((tab) => {
               const isActive = tab.id === activeTab;
               const isRedAccent = tab.accent === "red" || tab.accent === "solid-red";
@@ -52,18 +52,18 @@ export function TopCommandBar({
                   className={`group relative flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] transition-all ${
                     isActive
                       ? isRedAccent
-                        ? "border-[#f05630]/80 bg-[#f05630]/12 text-[#f05630]"
-                        : "border-[#2ee0b8]/80 bg-[#2ee0b8]/10 text-[#eef5f6]"
-                      : "border-transparent bg-transparent text-[#5e737a] hover:border-[#2ee0b8]/25 hover:text-[#a8c4c9]"
+                        ? "border-[#ed6748]/80 bg-[#ed6748]/12 text-[#ed6748]"
+                        : "border-[#3cc9e8]/80 bg-[#3cc9e8]/10 text-[#ddf4f9]"
+                      : "border-transparent bg-transparent text-[#5e737a] hover:border-[#3cc9e8]/25 hover:text-[#a8c4c9]"
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 ${
                       isActive
                         ? isRedAccent
-                          ? "bg-[#f05630]"
-                          : "bg-[#2ee0b8]"
-                        : "bg-[#2b3b40] group-hover:bg-[#2ee0b8]/60"
+                          ? "bg-[#ed6748]"
+                          : "bg-[#3cc9e8]"
+                        : "bg-[#2b3b40] group-hover:bg-[#3cc9e8]/60"
                     }`}
                   />
                   <span>{tab.label}</span>
@@ -87,13 +87,13 @@ export function TopCommandBar({
             onClick={onToggleLive}
             className={`flex items-center gap-2 border px-2.5 py-1 font-mono text-[10px] tracking-[0.18em] transition-colors ${
               isLive
-                ? "border-[#2ee0b8]/50 bg-[#071413] text-[#2ee0b8]"
-                : "border-[#f05630]/60 bg-[#170907] text-[#f05630]"
+                ? "border-[#3cc9e8]/50 bg-[#0a161c] text-[#3cc9e8]"
+                : "border-[#ed6748]/60 bg-[#1c100e] text-[#ed6748]"
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                isLive ? "bg-[#2ee0b8] animate-fui-pulse" : "bg-[#f05630]"
+                isLive ? "bg-[#3cc9e8] animate-fui-pulse" : "bg-[#ed6748]"
               }`}
             />
             {isLive ? "SYNC LIVE" : "PAUSED"}
@@ -103,9 +103,9 @@ export function TopCommandBar({
 
       {/* Chromatic Split Hairline Underline */}
       <div className="mt-3 flex items-center gap-2">
-        <span className="h-1.5 w-1.5 rounded-full border border-[#2ee0b8]/70" />
+        <span className="h-1.5 w-1.5 rounded-full border border-[#3cc9e8]/70" />
         <div className="fui-hairline flex-1" />
-        <span className="h-1.5 w-1.5 rounded-full bg-[#eef5f6]/80" />
+        <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9]/80" />
       </div>
     </header>
   );

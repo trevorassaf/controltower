@@ -56,9 +56,9 @@ export function LiveFeedsColumn({
             13 / 3.65.2 // PL. 98
           </div>
           <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="h-3.5 w-3.5 border border-[#2ee0b8]/70" />
+            <span className="h-3.5 w-3.5 border border-[#3cc9e8]/70" />
             <span className="h-3.5 w-3.5 border border-[#b7c9cd]/55" />
-            <span className="h-3.5 w-1.5 bg-[#2ee0b8]" />
+            <span className="h-3.5 w-1.5 bg-[#3cc9e8]" />
           </div>
         </div>
 
@@ -71,16 +71,16 @@ export function LiveFeedsColumn({
           {/* 4 stacked micro status dots + micro port table */}
           <div className="flex items-center gap-3">
             <div className="flex flex-col gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#2ee0b8]" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#eef5f6]" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#eef5f6]/75" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#2ee0b8]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9]/75" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
             </div>
             <div className="space-y-1 font-mono text-[8px] leading-none tracking-[0.14em]">
               <div className="text-[#8ba2a8]">SRV-1302-97</div>
               <div className="text-[#697e85]">NIC-482-84</div>
-              <div className="text-[#2ee0b8]">BUS-SYNC 4.4</div>
-              <div className="text-[#eef5f6]/90">TERMINAL PORT</div>
+              <div className="text-[#3cc9e8]">BUS-SYNC 4.4</div>
+              <div className="text-[#ddf4f9]/90">TERMINAL PORT</div>
             </div>
           </div>
         </div>
@@ -117,18 +117,18 @@ export function LiveFeedsColumn({
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       on
-                        ? "bg-[#eef5f6] shadow-[0_0_6px_#eef5f6]"
+                        ? "bg-[#ddf4f9] shadow-[0_0_6px_#ddf4f9]"
                         : "bg-[#4f6369]"
                     }`}
                   />
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[10px] font-medium tracking-[0.12em] text-[#b4c8cc] group-hover:text-[#eef5f6]">
+                  <div className="truncate font-mono text-[10px] font-medium tracking-[0.12em] text-[#b4c8cc] group-hover:text-[#ddf4f9]">
                     {port.code}
                   </div>
                   <div
                     className={`font-mono text-[8px] tracking-[0.16em] ${
-                      on ? "text-[#2ee0b8]" : "text-[#52646b]"
+                      on ? "text-[#3cc9e8]" : "text-[#52646b]"
                     }`}
                   >
                     {on ? `${port.label} // ON` : `${port.label} // OFF`}
@@ -143,14 +143,14 @@ export function LiveFeedsColumn({
         <div className="mt-4 flex items-center gap-1.5 pt-1">
           <span className="h-2 w-2 rounded-full border border-[#6e858c]" />
           <span className="h-px flex-1 bg-[#25363c]" />
-          <span className="h-2 w-2 rounded-full border border-[#2ee0b8]/75" />
+          <span className="h-2 w-2 rounded-full border border-[#3cc9e8]/75" />
           <span className="h-px w-10 bg-[#25363c]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-[#f05630]/80" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[#ed6748]/80" />
         </div>
       </div>
 
       {/* Minimalist Dark Live Feeds (recessed frameless EKG strips) */}
-      <div className="fui-zone divide-y divide-[#2ee0b8]/10">
+      <div className="fui-zone divide-y divide-[#3cc9e8]/10">
         {feeds.map((feed, idx) => {
           const liveBpm = feed.active
             ? feed.bpm + Math.round(Math.sin(tick * 0.9 + idx) * 4)
@@ -162,7 +162,7 @@ export function LiveFeedsColumn({
                 <div className="flex items-center gap-2">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      feed.active ? "bg-[#f05630] animate-fui-pulse" : "bg-[#4d2720]"
+                      feed.active ? "bg-[#ed6748] animate-fui-pulse" : "bg-[#4d2720]"
                     }`}
                   />
                   <span className="text-[#8ba2a8]">
@@ -176,22 +176,22 @@ export function LiveFeedsColumn({
                   <button
                     type="button"
                     onClick={() => onToggleFeed(feed.id)}
-                    className="border border-[#2ee0b8]/25 px-1.5 py-0.5 text-[8px] text-[#78a8a2] hover:border-[#2ee0b8] hover:text-[#eef5f6]"
+                    className="border border-[#3cc9e8]/25 px-1.5 py-0.5 text-[8px] text-[#72a6b8] hover:border-[#3cc9e8] hover:text-[#ddf4f9]"
                   >
                     {feed.active ? "MUTE" : "ON"}
                   </button>
                 </div>
               </div>
 
-              <div className="fui-osc-grid border border-[#2ee0b8]/12 px-1.5 py-0.5">
+              <div className="fui-osc-grid border border-[#3cc9e8]/12 px-1.5 py-0.5">
                 <svg viewBox="0 0 200 50" className="h-11 w-full">
                   <path
                     d={buildEkgPath(feed.active, tick + idx)}
                     fill="none"
-                    stroke={feed.active ? "#2ee0b8" : "#254541"}
+                    stroke={feed.active ? "#3cc9e8" : "#254552"}
                     strokeWidth={feed.active ? "1.4" : "1"}
                   />
-                  {feed.active && <circle cx="188" cy="28" r="1.8" fill="#eef5f6" />}
+                  {feed.active && <circle cx="188" cy="28" r="1.8" fill="#ddf4f9" />}
                 </svg>
               </div>
             </div>
@@ -203,7 +203,7 @@ export function LiveFeedsColumn({
       <div className="fui-zone space-y-2 p-3">
         <div className="flex items-center justify-between font-mono text-[8px] tracking-[0.2em] text-[#52646b]">
           <span>DEPLOY NODES // US-WEST1-B</span>
-          <span className="text-[#f05630]">SELECT</span>
+          <span className="text-[#ed6748]">SELECT</span>
         </div>
 
         {units.map((unit) => {
@@ -215,8 +215,8 @@ export function LiveFeedsColumn({
               onClick={() => onSelectUnit(unit.id)}
               className={`fui-chamfer flex w-full items-center justify-between border px-2.5 py-2 text-left transition-all ${
                 isSelected
-                  ? "border-[#f05630] bg-[#f05630]/16 text-[#eef5f6]"
-                  : "border-[#f05630]/25 bg-[#06090b]/80 text-[#9b6154] hover:border-[#f05630]/60 hover:text-[#e39b8c]"
+                  ? "border-[#ed6748] bg-[#ed6748]/16 text-[#ddf4f9]"
+                  : "border-[#ed6748]/25 bg-[#06090b]/80 text-[#9b6154] hover:border-[#ed6748]/60 hover:text-[#e39b8c]"
               }`}
             >
               <div className="flex items-center gap-2.5">
@@ -237,10 +237,10 @@ export function LiveFeedsColumn({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[9px] text-[#2ee0b8]">{unit.charge}%</span>
+                <span className="font-mono text-[9px] text-[#3cc9e8]">{unit.charge}%</span>
                 <span
                   className={`h-4 w-1 ${
-                    isSelected ? "bg-[#2ee0b8]" : "bg-[#203335]"
+                    isSelected ? "bg-[#3cc9e8]" : "bg-[#203335]"
                   }`}
                 />
               </div>

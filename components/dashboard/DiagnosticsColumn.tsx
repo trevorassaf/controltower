@@ -31,12 +31,12 @@ export function DiagnosticsColumn({
   const redCurve = `M 4 ${48 - (phase % 3) * 2} C 34 ${62}, 58 ${22 + phase}, 92 ${28 - (phase % 2) * 3} C 124 ${36 + phase}, 162 ${24}, 196 ${46 - phase}`;
 
   const whiskers = [
-    { x: 26, y1: 20, y2: 52, color: "#2ee0b8" },
-    { x: 56, y1: 30, y2: 66, color: "#f05630" },
-    { x: 88, y1: 12, y2: 50, color: "#f05630" },
-    { x: 118, y1: 22, y2: 58, color: "#2ee0b8" },
-    { x: 150, y1: 16, y2: 54, color: "#f05630" },
-    { x: 178, y1: 26, y2: 60, color: "#2ee0b8" },
+    { x: 26, y1: 20, y2: 52, color: "#3cc9e8" },
+    { x: 56, y1: 30, y2: 66, color: "#ed6748" },
+    { x: 88, y1: 12, y2: 50, color: "#ed6748" },
+    { x: 118, y1: 22, y2: 58, color: "#3cc9e8" },
+    { x: 150, y1: 16, y2: 54, color: "#ed6748" },
+    { x: 178, y1: 26, y2: 60, color: "#3cc9e8" },
   ];
 
   return (
@@ -45,7 +45,7 @@ export function DiagnosticsColumn({
       <div>
         <div className="flex items-center justify-between font-mono text-[8px] tracking-[0.2em] text-[#52646b]">
           <span>TECH READ PARAMETER</span>
-          <span className="text-[#2ee0b8]">CLICK TO TUNE</span>
+          <span className="text-[#3cc9e8]">CLICK TO TUNE</span>
         </div>
 
         <div className="mt-1.5 flex items-baseline justify-between">
@@ -54,9 +54,9 @@ export function DiagnosticsColumn({
             <span className="chroma-teal ml-1">23</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#2ee0b8]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[#eef5f6]/80" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[#f05630]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#d4f3f9]/80" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#ed6748]" />
           </div>
         </div>
 
@@ -64,12 +64,12 @@ export function DiagnosticsColumn({
           <button
             type="button"
             onClick={() => onAdjustMeter("left")}
-            className="border border-[#f05630]/20 bg-[#05080a]/90 p-2 text-left transition-colors hover:border-[#f05630]/55"
+            className="border border-[#ed6748]/20 bg-[#05080a]/90 p-2 text-left transition-colors hover:border-[#ed6748]/55"
             title="Click to cycle vermilion meter level"
           >
             <div className="mb-1.5 flex items-center justify-between font-mono text-[8px] text-[#52646b]">
               <span>LED TERM</span>
-              <span className="text-[#f05630]">{meterLeft}/6</span>
+              <span className="text-[#ed6748]">{meterLeft}/6</span>
             </div>
             <div className="flex flex-col gap-1">
               {[6, 5, 4, 3, 2, 1].map((slot) => {
@@ -78,12 +78,12 @@ export function DiagnosticsColumn({
                   <div key={slot} className="grid grid-cols-2 gap-1">
                     <span
                       className={`h-3 transition-colors ${
-                        filled ? "bg-[#e55331]" : "bg-[#0f161a]"
+                        filled ? "bg-[#ed6748]" : "bg-[#172027]"
                       }`}
                     />
                     <span
                       className={`h-3 transition-colors ${
-                        filled ? "bg-[#e55331]" : "bg-[#0f161a]"
+                        filled ? "bg-[#ed6748]" : "bg-[#172027]"
                       }`}
                     />
                   </div>
@@ -99,12 +99,12 @@ export function DiagnosticsColumn({
           <button
             type="button"
             onClick={() => onAdjustMeter("right")}
-            className="border border-[#2ee0b8]/20 bg-[#05080a]/90 p-2 text-left transition-colors hover:border-[#2ee0b8]/55"
+            className="border border-[#3cc9e8]/20 bg-[#05080a]/90 p-2 text-left transition-colors hover:border-[#3cc9e8]/55"
             title="Click to cycle white/teal meter level"
           >
             <div className="mb-1.5 flex items-center justify-between font-mono text-[8px] text-[#52646b]">
               <span>SYNC GAIN</span>
-              <span className="text-[#2ee0b8]">{meterRight}/6</span>
+              <span className="text-[#3cc9e8]">{meterRight}/6</span>
             </div>
             <div className="flex flex-col gap-1">
               {[6, 5, 4, 3, 2, 1].map((slot) => {
@@ -114,12 +114,12 @@ export function DiagnosticsColumn({
                   <div key={slot} className="grid grid-cols-2 gap-1">
                     <span
                       className={`h-3 transition-colors ${
-                        filledLeft ? "bg-[#2ee0b8]" : "bg-[#0f161a]"
+                        filledLeft ? "bg-[#3cc9e8]" : "bg-[#172027]"
                       }`}
                     />
                     <span
                       className={`h-3 transition-colors ${
-                        filledRight ? "bg-[#e4f2f4]" : "bg-[#0f161a]"
+                        filledRight ? "bg-[#d4f3f9]" : "bg-[#172027]"
                       }`}
                     />
                   </div>
@@ -135,18 +135,18 @@ export function DiagnosticsColumn({
       </div>
 
       {/* Middle: Minimalist Hairline Directional Reticle (A3 // R-66) */}
-      <div className="relative flex flex-col items-center border-y border-[#2ee0b8]/14 py-3.5">
+      <div className="relative flex flex-col items-center border-y border-[#3cc9e8]/14 py-3.5">
         <span className="absolute right-0 top-2 font-mono text-[8px] tracking-[0.16em] text-[#4c6066]">
           SD/GFX
         </span>
-        <span className="absolute bottom-2 right-0 font-mono text-[8px] tracking-[0.16em] text-[#f05630]/80">
+        <span className="absolute bottom-2 right-0 font-mono text-[8px] tracking-[0.16em] text-[#ed6748]/80">
           R-66
         </span>
 
         <button
           type="button"
           onClick={() => onStepDial(1)}
-          className="mb-1.5 flex h-5 w-7 items-center justify-center border border-[#2ee0b8]/45 bg-transparent font-mono text-[10px] text-[#2ee0b8] hover:bg-[#2ee0b8] hover:text-[#030506]"
+          className="mb-1.5 flex h-5 w-7 items-center justify-center border border-[#3cc9e8]/45 bg-transparent font-mono text-[10px] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#030506]"
           aria-label="Step dial up"
         >
           ^
@@ -156,7 +156,7 @@ export function DiagnosticsColumn({
           <button
             type="button"
             onClick={() => onStepDial(-1)}
-            className="flex h-7 w-5 items-center justify-center border border-[#2ee0b8]/45 bg-transparent font-mono text-[10px] text-[#2ee0b8] hover:bg-[#2ee0b8] hover:text-[#030506]"
+            className="flex h-7 w-5 items-center justify-center border border-[#3cc9e8]/45 bg-transparent font-mono text-[10px] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#030506]"
             aria-label="Step dial left"
           >
             &lt;
@@ -164,13 +164,13 @@ export function DiagnosticsColumn({
 
           <div className="relative flex h-24 w-24 items-center justify-center">
             <svg viewBox="0 0 100 100" className="h-full w-full">
-              <circle cx="50" cy="50" r="44" fill="none" stroke="#2ee0b8" strokeWidth="1.1" opacity="0.8" />
+              <circle cx="50" cy="50" r="44" fill="none" stroke="#3cc9e8" strokeWidth="1.1" opacity="0.8" />
               <circle
                 cx="50"
                 cy="50"
                 r="38"
                 fill="none"
-                stroke="#f05630"
+                stroke="#ed6748"
                 strokeWidth="1.6"
                 strokeDasharray="48 70"
                 transform="rotate(-118 50 50)"
@@ -180,7 +180,7 @@ export function DiagnosticsColumn({
                 cy="50"
                 r="38"
                 fill="none"
-                stroke="#f05630"
+                stroke="#ed6748"
                 strokeWidth="1.6"
                 strokeDasharray="48 70"
                 transform="rotate(62 50 50)"
@@ -190,14 +190,14 @@ export function DiagnosticsColumn({
               <div className="chroma-white font-sans text-2xl font-light tracking-[0.16em]">
                 {dialCode}
               </div>
-              <div className="font-mono text-[8px] text-[#2ee0b8]/80">PORT</div>
+              <div className="font-mono text-[8px] text-[#3cc9e8]/80">PORT</div>
             </div>
           </div>
 
           <button
             type="button"
             onClick={() => onStepDial(1)}
-            className="flex h-7 w-5 items-center justify-center border border-[#2ee0b8]/45 bg-transparent font-mono text-[10px] text-[#2ee0b8] hover:bg-[#2ee0b8] hover:text-[#030506]"
+            className="flex h-7 w-5 items-center justify-center border border-[#3cc9e8]/45 bg-transparent font-mono text-[10px] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#030506]"
             aria-label="Step dial right"
           >
             &gt;
@@ -207,7 +207,7 @@ export function DiagnosticsColumn({
         <button
           type="button"
           onClick={() => onStepDial(-1)}
-          className="mt-1.5 flex h-5 w-7 items-center justify-center border border-[#2ee0b8]/45 bg-transparent font-mono text-[10px] text-[#2ee0b8] hover:bg-[#2ee0b8] hover:text-[#030506]"
+          className="mt-1.5 flex h-5 w-7 items-center justify-center border border-[#3cc9e8]/45 bg-transparent font-mono text-[10px] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#030506]"
           aria-label="Step dial down"
         >
           v
@@ -218,7 +218,7 @@ export function DiagnosticsColumn({
       <div>
         <div className="mb-1.5 flex items-center justify-between font-mono text-[8px] tracking-[0.16em] text-[#52646b]">
           <span>SIGNAL SPECTRUM</span>
-          <span className="text-[#2ee0b8]">C.06</span>
+          <span className="text-[#3cc9e8]">C.06</span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5">
@@ -239,11 +239,11 @@ export function DiagnosticsColumn({
               <div key={colIdx} className="flex flex-col gap-1">
                 {[6, 5, 4, 3, 2, 1].map((slot) => {
                   const active = slot <= dynamicLevel;
-                  let colorClass = "bg-[#0d1317]";
+                  let colorClass = "bg-[#172027]";
                   if (active) {
-                    if (isTealCol) colorClass = "bg-[#2ee0b8]";
-                    else if (isWhiteCol) colorClass = "bg-[#eef5f6]";
-                    else colorClass = "bg-[#e55331]";
+                    if (isTealCol) colorClass = "bg-[#3cc9e8]";
+                    else if (isWhiteCol) colorClass = "bg-[#d4f3f9]";
+                    else colorClass = "bg-[#ed6748]";
                   }
                   return (
                     <span
@@ -262,7 +262,7 @@ export function DiagnosticsColumn({
       </div>
 
       {/* Bottom: P4 Dual-Trace Oscilloscope Graph */}
-      <div className="border-t border-[#2ee0b8]/14 pt-3">
+      <div className="border-t border-[#3cc9e8]/14 pt-3">
         <div className="mb-1.5 flex items-center justify-between">
           <div className="flex items-baseline gap-2">
             <span className="chroma-white font-sans text-xl font-light tracking-[0.12em]">
@@ -275,7 +275,7 @@ export function DiagnosticsColumn({
           </span>
         </div>
 
-        <div className="fui-osc-grid border border-[#2ee0b8]/15 p-1">
+        <div className="fui-osc-grid border border-[#3cc9e8]/15 p-1">
           <svg viewBox="0 0 200 74" className="h-[70px] w-full">
             {whiskers.map((w, i) => (
               <line
@@ -289,18 +289,18 @@ export function DiagnosticsColumn({
                 opacity="0.65"
               />
             ))}
-            <path d={redCurve} fill="none" stroke="#f05630" strokeWidth="1.5" />
-            <path d={cyanCurve} fill="none" stroke="#2ee0b8" strokeWidth="1.5" />
+            <path d={redCurve} fill="none" stroke="#ed6748" strokeWidth="1.5" />
+            <path d={cyanCurve} fill="none" stroke="#3cc9e8" strokeWidth="1.5" />
           </svg>
         </div>
 
         {/* Bottom Hollow-Circle Slider Track */}
         <div className="mt-3 flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full border border-[#2ee0b8]/80" />
-          <span className="h-px flex-1 bg-[#2ee0b8]/22" />
-          <span className="h-2 w-2 rounded-full bg-[#eef5f6]/85" />
-          <span className="h-px w-12 bg-[#f05630]/28" />
-          <span className="h-2 w-2 rounded-full border border-[#f05630]/80" />
+          <span className="h-2 w-2 rounded-full border border-[#3cc9e8]/80" />
+          <span className="h-px flex-1 bg-[#3cc9e8]/22" />
+          <span className="h-2 w-2 rounded-full bg-[#d4f3f9]/85" />
+          <span className="h-px w-12 bg-[#ed6748]/28" />
+          <span className="h-2 w-2 rounded-full border border-[#ed6748]/80" />
         </div>
       </div>
     </aside>
