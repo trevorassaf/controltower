@@ -129,14 +129,39 @@ const CORE_STARS = [
   { x: 226, y: 262, r: 0.7, o: 0.6 },
 ];
 
-const SATELLITE_NODES = [
-  { cx: 92, cy: 300, r: 11, color: "#ed6748" },
-  { cx: 368, cy: 300, r: 8, color: "#4bd0ec" },
-  { cx: 298, cy: 172, r: 7, color: "#4bd0ec" },
-  { cx: 162, cy: 428, r: 8, color: "#4bd0ec" },
-  { cx: 344, cy: 374, r: 7, color: "#3cc9e8" },
-  { cx: 118, cy: 374, r: 7, color: "#3cc9e8" },
+interface OrbitingSatellite {
+  orbitRadius: number;
+  nodeRadius: number;
+  color: string;
+  durationSec: number;
+  delaySec: number;
+  reverse?: boolean;
+}
+
+const SATELLITE_NODES: OrbitingSatellite[] = [
+  { orbitRadius: 142, nodeRadius: 10.5, color: "#ed6748", durationSec: 46, delaySec: -8 },
+  { orbitRadius: 142, nodeRadius: 8, color: "#4bd0ec", durationSec: 72, delaySec: -34, reverse: true },
+  { orbitRadius: 128, nodeRadius: 7, color: "#4bd0ec", durationSec: 58, delaySec: -20 },
+  { orbitRadius: 90, nodeRadius: 7.5, color: "#ed6748", durationSec: 34, delaySec: -10, reverse: true },
+  { orbitRadius: 154, nodeRadius: 6.5, color: "#3cc9e8", durationSec: 88, delaySec: -48 },
+  { orbitRadius: 84, nodeRadius: 6.5, color: "#4bd0ec", durationSec: 24, delaySec: -5 },
+  { orbitRadius: 46, nodeRadius: 4.5, color: "#ed6748", durationSec: 18, delaySec: -9, reverse: true },
 ];
+
+function buildEllipseOrbitPath(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  reverse = false
+): string {
+  const sweep = reverse ? 0 : 1;
+  return `M ${cx - rx} ${cy} A ${rx} ${ry} 0 1 ${sweep} ${cx + rx} ${cy} A ${rx} ${ry} 0 1 ${sweep} ${cx - rx} ${cy}`;
+}
+
+const ELLIPSE_ORBIT_OUTER = buildEllipseOrbitPath(230, 300, 86, 262, false);
+const ELLIPSE_ORBIT_INNER = buildEllipseOrbitPath(234, 302, 58, 196, true);
+const ELLIPSE_ORBIT_CORAL = buildEllipseOrbitPath(224, 296, 102, 236, false);
 
 /* Cyberpunk red-blue chromatic shift silhouette of the core astrolabe */
 function AstrolabeChromaGhost({
@@ -189,6 +214,7 @@ function OrbitalAstrolabePanel({
     ? `glitch-${activeGlitch}-blue`
     : "cyber-ghost-blue-idle";
   const mainClass = activeGlitch ? `glitch-${activeGlitch}-main` : "";
+  const orbGlitchClass = activeGlitch ? `orb-glitch-${activeGlitch}` : "";
   const sliceClass = activeGlitch
     ? "glitch-slices-active"
     : "cyber-slices-idle";
@@ -368,7 +394,7 @@ function OrbitalAstrolabePanel({
             <line x1="230" y1="64" x2="230" y2="536" stroke="#3cc9e8" strokeWidth="0.7" opacity="0.2" />
             <line x1="34" y1="300" x2="426" y2="300" stroke="#ed6748" strokeWidth="0.7" opacity="0.2" />
 
-            {/* Sweeping tilted elliptical cyberpunk orbits */}
+            {/* Sweeping tilted elliptical cyberpunk orbits + orbiting flare orbs */}
             <g transform="rotate(-24 230 300)">
               <ellipse
                 cx="230"
@@ -578,33 +604,151 @@ function OrbitalAstrolabePanel({
               strokeWidth="1.4"
             />
 
-            {/* Glowing orbital flare nodes along tilted ellipses */}
-            <g>
-              <circle cx="110" cy="84" r="24" fill="url(#cyanNodeFlare)" />
-              <circle cx="110" cy="84" r="15" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.88" />
-              <circle cx="110" cy="84" r="4" fill="#eefcff" />
-            </g>
+            {/* Orbiting satellite mini-reticles + elliptical flare orbs with live chromatic glitch */}
+            <g className={orbGlitchClass}>
+              {/* Satellite mini-reticles at slow independent speeds with depth fade */}
+              {SATELLITE_NODES.map((n, idx) => (
+                <g
+                  key={idx}
+                  className="animate-orb-ring"
+                  style={{
+                    animationDuration: `${n.durationSec}s`,
+                    animationDelay: `${n.delaySec}s`,
+                    animationDirection: n.reverse ? "reverse" : "normal",
+                  }}
+                >
+                  <g transform={`translate(${230 + n.orbitRadius}, 300)`}>
+                    <g
+                      className="animate-orb-depth"
+                      style={{
+                        animationDuration: `${n.durationSec}s`,
+                        animationDelay: `${n.delaySec}s`,
+                      }}
+                    >
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r={n.nodeRadius}
+                        fill="none"
+                        stroke={n.color}
+                        strokeWidth="1.2"
+                        strokeDasharray="6 3"
+                        opacity="0.88"
+                      />
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r={n.nodeRadius * 0.44}
+                        fill="none"
+                        stroke="#ddf4f9"
+                        strokeWidth="0.8"
+                        opacity="0.8"
+                      />
+                      <circle cx="0" cy="0" r="1.9" fill={n.color} />
+                    </g>
+                  </g>
+                </g>
+              ))}
 
-            <g>
-              <circle cx="96" cy="196" r="28" fill="url(#amberNodeFlare)" />
-              <circle cx="96" cy="196" r="18" fill="none" stroke="#ed6748" strokeWidth="1.2" strokeDasharray="16 8" opacity="0.92" />
-              <circle cx="96" cy="196" r="5" fill="#fff7e2" />
-            </g>
+              {/* Luminous planetary flare orbs gliding slowly along tilted ellipses with 3D depth fade */}
+              <g transform="rotate(-24 230 300)">
+                {/* Flare orb #1: cyan orb gliding along outer cyan ellipse (42s clockwise) */}
+                <g>
+                  <animateMotion
+                    dur="42s"
+                    repeatCount="indefinite"
+                    begin="-8s"
+                    path={ELLIPSE_ORBIT_OUTER}
+                  />
+                  <g>
+                    <animate
+                      attributeName="opacity"
+                      values="1;0.62;0.24;0.62;1"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="42s"
+                      begin="-8s"
+                      repeatCount="indefinite"
+                    />
+                    <animateTransform
+                      attributeName="transform"
+                      type="scale"
+                      values="1.06;0.92;0.76;0.92;1.06"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="42s"
+                      begin="-8s"
+                      repeatCount="indefinite"
+                    />
+                    <circle cx="0" cy="0" r="24" fill="url(#cyanNodeFlare)" />
+                    <circle cx="0" cy="0" r="15" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.88" />
+                    <circle cx="0" cy="0" r="4" fill="#eefcff" />
+                  </g>
+                </g>
 
-            <g>
-              <circle cx="344" cy="518" r="28" fill="url(#amberNodeFlare)" />
-              <circle cx="344" cy="518" r="19" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.8" />
-              <circle cx="344" cy="518" r="4.5" fill="#fff6de" />
-            </g>
+                {/* Flare orb #2: warm coral-amber orb counter-orbiting inner ellipse (28s CCW) */}
+                <g>
+                  <animateMotion
+                    dur="28s"
+                    repeatCount="indefinite"
+                    begin="-15s"
+                    path={ELLIPSE_ORBIT_INNER}
+                  />
+                  <g>
+                    <animate
+                      attributeName="opacity"
+                      values="1;0.62;0.24;0.62;1"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="28s"
+                      begin="-15s"
+                      repeatCount="indefinite"
+                    />
+                    <animateTransform
+                      attributeName="transform"
+                      type="scale"
+                      values="1.06;0.92;0.76;0.92;1.06"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="28s"
+                      begin="-15s"
+                      repeatCount="indefinite"
+                    />
+                    <circle cx="0" cy="0" r="28" fill="url(#amberNodeFlare)" />
+                    <circle cx="0" cy="0" r="18" fill="none" stroke="#ed6748" strokeWidth="1.2" strokeDasharray="16 8" opacity="0.92" />
+                    <circle cx="0" cy="0" r="5" fill="#fff7e2" />
+                  </g>
+                </g>
 
-            {/* Perimeter satellite mini-reticles */}
-            {SATELLITE_NODES.map((n, idx) => (
-              <g key={idx}>
-                <circle cx={n.cx} cy={n.cy} r={n.r} fill="none" stroke={idx % 2 === 0 ? "#ed6748" : "#4bd0ec"} strokeWidth="1.2" strokeDasharray="6 3" opacity="0.82" />
-                <circle cx={n.cx} cy={n.cy} r={n.r * 0.42} fill="none" stroke="#ddf4f9" strokeWidth="0.8" opacity="0.75" />
-                <circle cx={n.cx} cy={n.cy} r="1.8" fill={idx % 2 === 0 ? "#ed6748" : "#4bd0ec"} />
+                {/* Flare orb #3: warm amber/cyan-ring orb orbiting outer coral ellipse (60s clockwise) */}
+                <g>
+                  <animateMotion
+                    dur="60s"
+                    repeatCount="indefinite"
+                    begin="-36s"
+                    path={ELLIPSE_ORBIT_CORAL}
+                  />
+                  <g>
+                    <animate
+                      attributeName="opacity"
+                      values="1;0.62;0.24;0.62;1"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="60s"
+                      begin="-36s"
+                      repeatCount="indefinite"
+                    />
+                    <animateTransform
+                      attributeName="transform"
+                      type="scale"
+                      values="1.06;0.92;0.76;0.92;1.06"
+                      keyTimes="0;0.25;0.5;0.75;1"
+                      dur="60s"
+                      begin="-36s"
+                      repeatCount="indefinite"
+                    />
+                    <circle cx="0" cy="0" r="28" fill="url(#amberNodeFlare)" />
+                    <circle cx="0" cy="0" r="19" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.8" />
+                    <circle cx="0" cy="0" r="4.5" fill="#fff6de" />
+                  </g>
+                </g>
               </g>
-            ))}
+            </g>
 
             {/* Lower-left coral-orange and cyan hex cluster accent */}
             <g transform="translate(36, 446)" opacity="0.9">
