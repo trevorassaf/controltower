@@ -197,7 +197,7 @@ function OrbitalAstrolabePanel({
     <div
       onMouseEnter={onEnterGlitch}
       onMouseMove={onMoveGlitch}
-      className="relative flex h-full min-h-[540px] cursor-crosshair flex-col justify-between overflow-hidden border-b border-[#3cc9e8]/18 bg-[#04070b] md:border-r md:border-b-0"
+      className="relative flex h-full min-h-[540px] flex-col justify-between overflow-hidden border-b border-[#3cc9e8]/18 bg-[#04070b] md:border-r md:border-b-0"
     >
       {/* Electric cyan + signature coral-orange cyberpunk radial blooms */}
       <div
