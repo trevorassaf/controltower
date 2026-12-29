@@ -782,7 +782,7 @@ export function LoginGate({
                 CONTROL TOWER
               </h1>
               <p className="mt-4 max-w-lg font-sans text-base leading-relaxed text-[#8ba2a8] sm:text-lg">
-                Sign in with an authorized Google account to access telemetry and node controls.
+                Sign in with authorized account to access control tower.
               </p>
             </div>
 
