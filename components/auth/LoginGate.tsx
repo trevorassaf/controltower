@@ -1,6 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type GlitchVariant = "chroma" | "tear" | "vhold" | "surge" | "stutter";
+
+const GLITCH_VARIANTS: {
+  id: GlitchVariant;
+  label: string;
+  durationMs: number;
+}[] = [
+  { id: "chroma", label: "BURST // CHROMA-SNAP", durationMs: 460 },
+  { id: "tear", label: "BURST // TEAR-SWEEP", durationMs: 500 },
+  { id: "vhold", label: "BURST // V-HOLD JOLT", durationMs: 480 },
+  { id: "surge", label: "BURST // PHASE SURGE", durationMs: 520 },
+  { id: "stutter", label: "BURST // SIGNAL STUTTER", durationMs: 500 },
+];
 
 interface LoginGateProps {
   errorCode?: string;
@@ -10,73 +24,44 @@ interface LoginGateProps {
   callbackUrl: string;
 }
 
-const ERROR_MESSAGES: Record<
-  string,
-  { code: string; title: string; detail: string }
-> = {
+const ERROR_MESSAGES: Record<string, { title: string; detail: string }> = {
   access_denied: {
-    code: "ERR-403 // CONSENT REVOKED",
-    title: "GOOGLE AUTHORIZATION CANCELLED",
-    detail:
-      "Sign-in was cancelled before Google granted authorization. Initiate a new handshake to continue.",
+    title: "SIGN-IN CANCELLED",
+    detail: "Google authorization was cancelled. Try again to continue.",
   },
   invalid_state: {
-    code: "ERR-400 // STATE MISMATCH",
-    title: "HANDSHAKE SESSION EXPIRED",
-    detail:
-      "The OAuth state token was missing or expired. Retry Google sign-in to start a fresh PKCE exchange.",
+    title: "SESSION EXPIRED",
+    detail: "Your sign-in session expired. Please try again.",
   },
   token_exchange_failed: {
-    code: "ERR-502 // TOKEN EXCHANGE",
-    title: "GOOGLE TOKEN EXCHANGE FAILED",
-    detail:
-      "Google rejected the authorization code exchange. Verify GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and the authorized redirect URI.",
+    title: "AUTHENTICATION FAILED",
+    detail: "Could not complete Google sign-in. Please try again.",
   },
   invalid_token: {
-    code: "ERR-401 // OIDC INTEGRITY",
-    title: "IDENTITY TOKEN VERIFICATION FAILED",
-    detail:
-      "The returned OpenID Connect identity token failed audience, issuer, or nonce validation.",
+    title: "VERIFICATION FAILED",
+    detail: "Could not verify your Google identity token.",
   },
   unverified_email: {
-    code: "ERR-403 // EMAIL UNVERIFIED",
-    title: "VERIFIED GOOGLE EMAIL REQUIRED",
-    detail:
-      "Control Tower requires a Google account with a verified primary email address.",
+    title: "UNVERIFIED EMAIL",
+    detail: "A verified Google email address is required.",
   },
   unauthorized_account: {
-    code: "ERR-403 // CLEARANCE DENIED",
-    title: "ACCOUNT NOT ON OPERATOR ALLOWLIST",
-    detail:
-      "Your Google account is not authorized by ALLOWED_EMAILS / ALLOWED_DOMAINS for this node.",
+    title: "ACCESS DENIED",
+    detail: "This Google account is not authorized to access Control Tower.",
   },
   config_missing: {
-    code: "SYS-503 // AUTH NOT CONFIGURED",
-    title: "GOOGLE OAUTH CREDENTIALS REQUIRED",
-    detail:
-      "Configure the required OAuth environment variables on this host before operators can sign in.",
+    title: "AUTH NOT CONFIGURED",
+    detail: "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_SECRET to enable sign-in.",
   },
   oauth_error: {
-    code: "ERR-500 // PROVIDER FAULT",
-    title: "GOOGLE OAUTH HANDSHAKE ERROR",
-    detail: "Google returned an unexpected OAuth error. Retry authentication.",
+    title: "SIGN-IN ERROR",
+    detail: "An unexpected error occurred during Google sign-in.",
   },
 };
 
-const SECURITY_NODES = [
-  { id: "n1", code: "OIDC-V2", label: "GOOGLE ID", active: true },
-  { id: "n2", code: "PKCE-256", label: "S256 PROOF", active: true },
-  { id: "n3", code: "HMAC-SHA", label: "SIGNED COOKIE", active: true },
-  { id: "n4", code: "HTTPONLY", label: "ZERO-JS TOKEN", active: true },
-];
-
-function GoogleGlyph() {
+function GoogleGlyph({ className = "h-7 w-7" }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4 shrink-0"
-      aria-hidden="true"
-    >
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
       <path
         fill="#4bd0ec"
         d="M21.8 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.49a4.7 4.7 0 0 1-2.04 3.08v2.56h3.3c1.93-1.78 3.05-4.4 3.05-7.5Z"
@@ -97,114 +82,598 @@ function GoogleGlyph() {
   );
 }
 
-function SecurityRing() {
-  const outerCirc = 2 * Math.PI * 52;
-  const midCirc = 2 * Math.PI * 39;
+/* Geometric tactical X emblem inspired by red-blue-dashboard-5.jpg */
+function TacticalGlyph() {
+  return (
+    <svg viewBox="0 0 36 36" className="h-8 w-8" aria-hidden="true">
+      <path
+        d="M5 7 L15 7 L20 13 L25 7 L31 7 L23 17 L31 29 L24 29 L18 21 L12 29 L5 29 L14 18 Z"
+        fill="#080b0e"
+      />
+      <rect x="6" y="16" width="5" height="4" fill="#080b0e" />
+    </svg>
+  );
+}
+
+const DIAL_TICKS = Array.from({ length: 72 }, (_, idx) => {
+  const angleDeg = idx * 5;
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  const isMajor = idx % 6 === 0;
+  const isMid = idx % 3 === 0 && !isMajor;
+  const rOuter = 122;
+  const rInner = isMajor ? 111 : isMid ? 115 : 118;
+  return {
+    angleDeg,
+    isMajor,
+    x1: (230 + Math.cos(rad) * rInner).toFixed(2),
+    y1: (300 + Math.sin(rad) * rInner).toFixed(2),
+    x2: (230 + Math.cos(rad) * rOuter).toFixed(2),
+    y2: (300 + Math.sin(rad) * rOuter).toFixed(2),
+    lx: (230 + Math.cos(rad) * 100).toFixed(2),
+    ly: (300 + Math.sin(rad) * 100).toFixed(2),
+  };
+});
+
+const CORE_STARS = [
+  { x: 212, y: 274, r: 0.9, o: 0.75 },
+  { x: 244, y: 269, r: 1.1, o: 0.85 },
+  { x: 256, y: 294, r: 0.8, o: 0.6 },
+  { x: 204, y: 312, r: 1.0, o: 0.7 },
+  { x: 238, y: 326, r: 1.2, o: 0.8 },
+  { x: 221, y: 334, r: 0.8, o: 0.55 },
+  { x: 196, y: 292, r: 0.9, o: 0.65 },
+  { x: 263, y: 314, r: 0.9, o: 0.7 },
+  { x: 231, y: 286, r: 1.1, o: 0.65 },
+  { x: 217, y: 306, r: 0.8, o: 0.5 },
+  { x: 249, y: 307, r: 0.9, o: 0.65 },
+  { x: 226, y: 262, r: 0.7, o: 0.6 },
+];
+
+const SATELLITE_NODES = [
+  { cx: 92, cy: 300, r: 11, color: "#ed6748" },
+  { cx: 368, cy: 300, r: 8, color: "#4bd0ec" },
+  { cx: 298, cy: 172, r: 7, color: "#4bd0ec" },
+  { cx: 162, cy: 428, r: 8, color: "#4bd0ec" },
+  { cx: 344, cy: 374, r: 7, color: "#3cc9e8" },
+  { cx: 118, cy: 374, r: 7, color: "#3cc9e8" },
+];
+
+/* Cyberpunk red-blue chromatic shift silhouette of the core astrolabe */
+function AstrolabeChromaGhost({
+  color,
+  className,
+}: {
+  color: string;
+  className: string;
+}) {
+  return (
+    <g
+      className={className}
+      fill="none"
+      stroke={color}
+      style={{ mixBlendMode: "screen" }}
+    >
+      <g transform="rotate(-24 230 300)">
+        <ellipse cx="230" cy="300" rx="86" ry="262" strokeWidth="2.4" />
+        <ellipse cx="234" cy="302" rx="58" ry="196" strokeWidth="1.4" />
+      </g>
+      <circle cx="230" cy="300" r="128" strokeWidth="1.6" strokeDasharray="68 22 18 22" />
+      <circle cx="230" cy="300" r="90" strokeWidth="2.4" strokeDasharray="54 24 14 26" />
+      <circle cx="230" cy="300" r="60" strokeWidth="3.5" />
+      <path d="M 164 384 L 200 352 L 260 352 L 296 384" strokeWidth="2" />
+      <line x1="230" y1="300" x2="210" y2="246" strokeWidth="2.6" />
+    </g>
+  );
+}
+
+/* Cyberpunk Solar-Eclipse Astrolabe Reticle + Interactive Orange/Cyan Glitch */
+function OrbitalAstrolabePanel({
+  activeGlitch,
+  glitchKey,
+  onEnterGlitch,
+  onMoveGlitch,
+}: {
+  activeGlitch: GlitchVariant | null;
+  glitchKey: number;
+  onEnterGlitch: () => void;
+  onMoveGlitch: () => void;
+}) {
+  const activeMeta = activeGlitch
+    ? GLITCH_VARIANTS.find((v) => v.id === activeGlitch)
+    : null;
+
+  const redClass = activeGlitch
+    ? `glitch-${activeGlitch}-red`
+    : "cyber-ghost-red-idle";
+  const blueClass = activeGlitch
+    ? `glitch-${activeGlitch}-blue`
+    : "cyber-ghost-blue-idle";
+  const mainClass = activeGlitch ? `glitch-${activeGlitch}-main` : "";
+  const sliceClass = activeGlitch
+    ? "glitch-slices-active"
+    : "cyber-slices-idle";
 
   return (
-    <div className="relative flex items-center justify-center">
-      <svg viewBox="0 0 140 140" className="h-[138px] w-[138px] select-none">
-        <circle
-          cx="70"
-          cy="70"
-          r="52"
-          fill="none"
-          stroke="rgba(60,201,232,0.12)"
-          strokeWidth="4"
-        />
-        <circle
-          cx="70"
-          cy="70"
-          r="39"
-          fill="none"
-          stroke="rgba(237,103,72,0.12)"
-          strokeWidth="2.5"
-        />
-        <circle
-          cx="70"
-          cy="70"
-          r="25"
-          fill="rgba(4,7,9,0.92)"
-          stroke="rgba(60,201,232,0.28)"
-          strokeWidth="1"
-        />
+    <div
+      onMouseEnter={onEnterGlitch}
+      onMouseMove={onMoveGlitch}
+      className="relative flex h-full min-h-[540px] cursor-crosshair flex-col justify-between overflow-hidden border-b border-[#3cc9e8]/18 bg-[#04070b] md:border-r md:border-b-0"
+    >
+      {/* Electric cyan + signature coral-orange cyberpunk radial blooms */}
+      <div
+        className="pointer-events-none absolute -top-20 -left-16 h-80 w-80 rounded-full bg-[#3cc9e8]/16 blur-3xl"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute top-1/2 left-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ed6748]/20 blur-3xl"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute -right-14 -bottom-16 h-72 w-72 rounded-full bg-[#1e7bff]/16 blur-3xl"
+        aria-hidden="true"
+      />
 
-        {/* Primary cyan arc */}
-        <circle
-          cx="70"
-          cy="70"
-          r="52"
-          fill="none"
-          stroke="#3cc9e8"
-          strokeWidth="4"
-          strokeDasharray={`${(outerCirc * 0.44).toFixed(1)} ${outerCirc.toFixed(1)}`}
-          transform="rotate(-115 70 70)"
-        />
-        {/* Coral-salmon alert arc */}
-        <circle
-          cx="70"
-          cy="70"
-          r="52"
-          fill="none"
-          stroke="#ed6748"
-          strokeWidth="4"
-          strokeDasharray={`34 ${outerCirc.toFixed(1)}`}
-          transform="rotate(135 70 70)"
-        />
-        {/* Inner coral arc */}
-        <circle
-          cx="70"
-          cy="70"
-          r="39"
-          fill="none"
-          stroke="#ed6748"
-          strokeWidth="2.4"
-          strokeDasharray={`${(midCirc * 0.32).toFixed(1)} ${midCirc.toFixed(1)}`}
-          transform="rotate(-30 70 70)"
-        />
-        {/* Inner frost-white accent */}
-        <circle
-          cx="70"
-          cy="70"
-          r="39"
-          fill="none"
-          stroke="#ddf4f9"
-          strokeWidth="2"
-          strokeDasharray={`24 ${midCirc.toFixed(1)}`}
-          transform="rotate(120 70 70)"
-        />
+      {/* Fine CRT horizontal scanline texture inside astrolabe bay */}
+      <div
+        className="pointer-events-none absolute inset-0 opacity-45"
+        style={{
+          backgroundImage:
+            "repeating-linear-gradient(0deg, rgba(60,201,232,0.05) 0px, rgba(60,201,232,0.05) 1px, transparent 1px, transparent 4px)",
+        }}
+        aria-hidden="true"
+      />
 
-        {/* Crosshair ticks */}
-        <line x1="70" y1="8" x2="70" y2="15" stroke="#3cc9e8" strokeWidth="1" opacity="0.7" />
-        <line x1="70" y1="125" x2="70" y2="132" stroke="#3cc9e8" strokeWidth="1" opacity="0.7" />
-        <line x1="8" y1="70" x2="15" y2="70" stroke="#ed6748" strokeWidth="1" opacity="0.7" />
-        <line x1="125" y1="70" x2="132" y2="70" stroke="#ed6748" strokeWidth="1" opacity="0.7" />
+      {/* Sweeping vertical holographic scan beam */}
+      <div
+        className="cyber-scan-beam pointer-events-none absolute inset-x-0 top-0 z-20 h-20"
+        style={{
+          background:
+            "linear-gradient(180deg, transparent 0%, rgba(60,201,232,0.09) 45%, rgba(237,103,72,0.18) 52%, transparent 100%)",
+        }}
+        aria-hidden="true"
+      />
 
-        {/* Center lock indicator */}
-        <text
-          x="70"
-          y="67"
-          textAnchor="middle"
-          fill="#ddf4f9"
-          fontSize="11"
-          fontFamily="var(--font-jetbrains-mono), monospace"
-          fontWeight="600"
-          letterSpacing="1.6"
+      {/* Subtle diagonal glass reflection sheen across panel */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(126deg, transparent 44%, rgba(212,243,249,0.04) 44.5%, rgba(60,201,232,0.045) 56%, transparent 56.5%)",
+        }}
+        aria-hidden="true"
+      />
+
+      {/* Top cyberpunk HUD corner overlay */}
+      <div
+        className="pointer-events-none relative z-20 flex items-center justify-between px-5 pt-4 font-mono text-[9px] tracking-[0.2em]"
+        aria-hidden="true"
+      >
+        <div className="flex items-center gap-2 text-[#4bd0ec]">
+          <span className="h-2 w-2 border border-[#ed6748] bg-[#ed6748]/40" />
+          <span className="cyber-flicker">OPTIC // 0x4F</span>
+        </div>
+        <div className="text-[#ed6748]/90">
+          {activeMeta ? activeMeta.label : "CHROMA Δ±1.5PX"}
+        </div>
+      </div>
+
+      {/* Centerpiece Cyberpunk Astrolabe / Orbital Core SVG */}
+      <div className="relative z-10 flex flex-1 items-center justify-center px-2 py-1">
+        <svg
+          viewBox="0 0 460 600"
+          className="h-full max-h-[590px] w-full select-none"
+          aria-hidden="true"
         >
-          AUTH
-        </text>
-        <text
-          x="70"
-          y="80"
-          textAnchor="middle"
-          fill="#ed6748"
-          fontSize="7.5"
-          fontFamily="var(--font-jetbrains-mono), monospace"
-          letterSpacing="1.2"
-        >
-          LOCKED
-        </text>
-      </svg>
+          <defs>
+            {/* Coral-orange solar-eclipse corona */}
+            <radialGradient id="eclipseCorona" cx="50%" cy="32%" r="54%">
+              <stop offset="0%" stopColor="#fff4d6" stopOpacity="0.96" />
+              <stop offset="28%" stopColor="#ff9b54" stopOpacity="0.82" />
+              <stop offset="56%" stopColor="#ed6748" stopOpacity="0.52" />
+              <stop offset="82%" stopColor="#ed6748" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#04070b" stopOpacity="0" />
+            </radialGradient>
+
+            {/* Inner dark planetary core */}
+            <radialGradient id="eclipseCore" cx="50%" cy="54%" r="55%">
+              <stop offset="0%" stopColor="#160c09" stopOpacity="0.96" />
+              <stop offset="72%" stopColor="#07090e" stopOpacity="0.98" />
+              <stop offset="100%" stopColor="#2a130c" stopOpacity="0.95" />
+            </radialGradient>
+
+            {/* Signature coral-orange solar rim stroke */}
+            <linearGradient id="solarRim" x1="50%" y1="0%" x2="50%" y2="100%">
+              <stop offset="0%" stopColor="#fff6de" />
+              <stop offset="30%" stopColor="#ff9e52" />
+              <stop offset="65%" stopColor="#ed6748" />
+              <stop offset="100%" stopColor="#993b25" />
+            </linearGradient>
+
+            {/* Electric cyan-to-blue orbital stroke */}
+            <linearGradient id="cyberBlueArc" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#4bd0ec" />
+              <stop offset="55%" stopColor="#2b95ff" />
+              <stop offset="100%" stopColor="#3cc9e8" />
+            </linearGradient>
+
+            {/* Luminous orbital flares */}
+            <radialGradient id="amberNodeFlare" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#fff8e1" stopOpacity="1" />
+              <stop offset="30%" stopColor="#ff9b54" stopOpacity="0.88" />
+              <stop offset="65%" stopColor="#ed6748" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#ed6748" stopOpacity="0" />
+            </radialGradient>
+
+            <radialGradient id="cyanNodeFlare" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#eefcff" stopOpacity="1" />
+              <stop offset="30%" stopColor="#4bd0ec" stopOpacity="0.86" />
+              <stop offset="68%" stopColor="#2b95ff" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#2b95ff" stopOpacity="0" />
+            </radialGradient>
+
+            <filter id="glowStrong" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="4.8" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+
+            <filter id="glowSoft" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          {/* Coral-Orange & Electric-Cyan Chromatic Shift Ghost Layers */}
+          <AstrolabeChromaGhost color="#ed6748" className={redClass} />
+          <AstrolabeChromaGhost color="#3cc9e8" className={blueClass} />
+
+          {/* Main Sharp Astrolabe Group with On-Hover Glitch Jitter */}
+          <g className={mainClass}>
+            {/* Corner cyberpunk targeting brackets */}
+            <g stroke="#3cc9e8" strokeWidth="1.2" opacity="0.55" fill="none">
+              <polyline points="20,42 20,20 42,20" />
+              <polyline points="418,20 440,20 440,42" stroke="#ed6748" />
+              <polyline points="20,558 20,580 42,580" stroke="#ed6748" />
+              <polyline points="418,580 440,580 440,558" />
+            </g>
+
+            {/* Top-right geometric hexagon cluster */}
+            <g transform="translate(328, 30)" opacity="0.78">
+              <polygon
+                points="26,0 52,15 52,45 26,60 0,45 0,15"
+                fill="rgba(60,201,232,0.08)"
+                stroke="#ddf4f9"
+                strokeWidth="1.2"
+              />
+              <polygon
+                points="64,18 86,31 86,57 64,70 42,57 42,31"
+                fill="rgba(237,103,72,0.1)"
+                stroke="#ed6748"
+                strokeWidth="1.1"
+              />
+              <polygon
+                points="26,46 42,55 42,73 26,82 10,73 10,55"
+                fill="rgba(60,201,232,0.1)"
+                stroke="#4bd0ec"
+                strokeWidth="1"
+              />
+            </g>
+
+            {/* Background crosshair axes */}
+            <line x1="230" y1="64" x2="230" y2="536" stroke="#3cc9e8" strokeWidth="0.7" opacity="0.2" />
+            <line x1="34" y1="300" x2="426" y2="300" stroke="#ed6748" strokeWidth="0.7" opacity="0.2" />
+
+            {/* Sweeping tilted elliptical cyberpunk orbits */}
+            <g transform="rotate(-24 230 300)">
+              <ellipse
+                cx="230"
+                cy="300"
+                rx="86"
+                ry="262"
+                fill="none"
+                stroke="url(#cyberBlueArc)"
+                strokeWidth="2.3"
+                opacity="0.86"
+                filter="url(#glowSoft)"
+              />
+              <ellipse
+                cx="230"
+                cy="300"
+                rx="79"
+                ry="254"
+                fill="none"
+                stroke="#ddf4f9"
+                strokeWidth="0.8"
+                strokeDasharray="16 8 4 8"
+                opacity="0.52"
+              />
+              <ellipse
+                cx="234"
+                cy="302"
+                rx="58"
+                ry="196"
+                fill="none"
+                stroke="#4bd0ec"
+                strokeWidth="1.3"
+                opacity="0.62"
+              />
+              {/* Counter-accent coral-orange glitch ellipse */}
+              <ellipse
+                cx="224"
+                cy="296"
+                rx="102"
+                ry="236"
+                fill="none"
+                stroke="#ed6748"
+                strokeWidth="0.95"
+                strokeDasharray="10 12 3 12"
+                opacity="0.48"
+              />
+            </g>
+
+            {/* Outer slow-rotating precision calibration ring */}
+            <g className="animate-orbit-slow">
+              <circle
+                cx="230"
+                cy="300"
+                r="142"
+                fill="none"
+                stroke="#3cc9e8"
+                strokeWidth="0.9"
+                strokeDasharray="2 7"
+                opacity="0.45"
+              />
+              <circle
+                cx="230"
+                cy="300"
+                r="128"
+                fill="none"
+                stroke="#ddf4f9"
+                strokeWidth="1.2"
+                strokeDasharray="68 22 18 22"
+                opacity="0.8"
+              />
+              <circle
+                cx="230"
+                cy="300"
+                r="122"
+                fill="none"
+                stroke="#2b95ff"
+                strokeWidth="1.3"
+                opacity="0.68"
+              />
+
+              {DIAL_TICKS.map((t) => (
+                <line
+                  key={t.angleDeg}
+                  x1={t.x1}
+                  y1={t.y1}
+                  x2={t.x2}
+                  y2={t.y2}
+                  stroke={t.isMajor ? "#ddf4f9" : t.angleDeg % 15 === 0 ? "#ed6748" : "#4bd0ec"}
+                  strokeWidth={t.isMajor ? "1.4" : "0.8"}
+                  opacity={t.isMajor ? 0.9 : 0.55}
+                />
+              ))}
+
+              {DIAL_TICKS.filter((t) => t.angleDeg % 60 === 0).map((t) => (
+                <text
+                  key={`lbl-${t.angleDeg}`}
+                  x={t.lx}
+                  y={t.ly}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fill="#9ed8e8"
+                  fontSize="7.5"
+                  fontFamily="var(--font-jetbrains-mono), monospace"
+                  letterSpacing="0.8"
+                >
+                  {String(t.angleDeg).padStart(3, "0")}
+                </text>
+              ))}
+            </g>
+
+            {/* Counter-rotating sky-cyan + coral-orange tracking rings */}
+            <g className="animate-orbit-reverse">
+              <circle
+                cx="230"
+                cy="300"
+                r="90"
+                fill="none"
+                stroke="#4bd0ec"
+                strokeWidth="2.4"
+                strokeDasharray="54 24 14 26"
+                opacity="0.8"
+              />
+              <circle
+                cx="230"
+                cy="300"
+                r="84"
+                fill="none"
+                stroke="#ed6748"
+                strokeWidth="1.8"
+                strokeDasharray="24 42"
+                opacity="0.86"
+              />
+            </g>
+
+            {/* Solar-Eclipse Radiant Coral-Orange Core */}
+            <circle cx="230" cy="288" r="86" fill="url(#eclipseCorona)" opacity="0.95" />
+            <circle
+              cx="230"
+              cy="300"
+              r="60"
+              fill="url(#eclipseCore)"
+              stroke="url(#solarRim)"
+              strokeWidth="3.4"
+              filter="url(#glowStrong)"
+            />
+            <path
+              d="M 184 261 A 60 60 0 0 1 276 261"
+              fill="none"
+              stroke="#fff7e2"
+              strokeWidth="3.8"
+              strokeLinecap="round"
+              filter="url(#glowStrong)"
+              opacity="0.96"
+            />
+
+            {/* Interior coordinate grid + star speckles */}
+            <circle cx="230" cy="300" r="46" fill="none" stroke="#ed6748" strokeWidth="0.7" strokeDasharray="3 4" opacity="0.52" />
+            <circle cx="230" cy="300" r="28" fill="none" stroke="#4bd0ec" strokeWidth="0.7" opacity="0.45" />
+            <line x1="184" y1="300" x2="276" y2="300" stroke="#ed6748" strokeWidth="0.7" opacity="0.4" />
+            <line x1="230" y1="254" x2="230" y2="346" stroke="#4bd0ec" strokeWidth="0.7" opacity="0.38" />
+
+            {CORE_STARS.map((s, i) => (
+              <circle
+                key={i}
+                cx={s.x}
+                cy={s.y}
+                r={s.r}
+                fill={i % 3 === 0 ? "#ffaa70" : i % 2 === 0 ? "#4bd0ec" : "#ddf4f9"}
+                opacity={s.o}
+              />
+            ))}
+
+            {/* Glowing coral-orange radial pointer needles inside core */}
+            <line
+              x1="230"
+              y1="300"
+              x2="210"
+              y2="246"
+              stroke="#f47557"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              filter="url(#glowSoft)"
+            />
+            <line
+              x1="230"
+              y1="300"
+              x2="262"
+              y2="242"
+              stroke="#4bd0ec"
+              strokeWidth="1.3"
+              opacity="0.88"
+            />
+
+            {/* Lower optical bridge bracket beneath core */}
+            <path
+              d="M 164 384 L 200 352 L 260 352 L 296 384"
+              fill="none"
+              stroke="#ddf4f9"
+              strokeWidth="1.8"
+              opacity="0.78"
+            />
+            <circle
+              cx="230"
+              cy="352"
+              r="12"
+              fill="rgba(60,201,232,0.18)"
+              stroke="#4bd0ec"
+              strokeWidth="1.4"
+            />
+
+            {/* Glowing orbital flare nodes along tilted ellipses */}
+            <g>
+              <circle cx="110" cy="84" r="24" fill="url(#cyanNodeFlare)" />
+              <circle cx="110" cy="84" r="15" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.88" />
+              <circle cx="110" cy="84" r="4" fill="#eefcff" />
+            </g>
+
+            <g>
+              <circle cx="96" cy="196" r="28" fill="url(#amberNodeFlare)" />
+              <circle cx="96" cy="196" r="18" fill="none" stroke="#ed6748" strokeWidth="1.2" strokeDasharray="16 8" opacity="0.92" />
+              <circle cx="96" cy="196" r="5" fill="#fff7e2" />
+            </g>
+
+            <g>
+              <circle cx="344" cy="518" r="28" fill="url(#amberNodeFlare)" />
+              <circle cx="344" cy="518" r="19" fill="none" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.8" />
+              <circle cx="344" cy="518" r="4.5" fill="#fff6de" />
+            </g>
+
+            {/* Perimeter satellite mini-reticles */}
+            {SATELLITE_NODES.map((n, idx) => (
+              <g key={idx}>
+                <circle cx={n.cx} cy={n.cy} r={n.r} fill="none" stroke={idx % 2 === 0 ? "#ed6748" : "#4bd0ec"} strokeWidth="1.2" strokeDasharray="6 3" opacity="0.82" />
+                <circle cx={n.cx} cy={n.cy} r={n.r * 0.42} fill="none" stroke="#ddf4f9" strokeWidth="0.8" opacity="0.75" />
+                <circle cx={n.cx} cy={n.cy} r="1.8" fill={idx % 2 === 0 ? "#ed6748" : "#4bd0ec"} />
+              </g>
+            ))}
+
+            {/* Lower-left coral-orange and cyan hex cluster accent */}
+            <g transform="translate(36, 446)" opacity="0.9">
+              <polygon
+                points="18,0 36,10 36,30 18,40 0,30 0,10"
+                fill="rgba(60,201,232,0.24)"
+                stroke="#4bd0ec"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="58,0 76,10 76,30 58,40 40,30 40,10"
+                fill="rgba(237,103,72,0.22)"
+                stroke="#ed6748"
+                strokeWidth="1.3"
+              />
+              <polygon
+                points="38,34 56,44 56,64 38,74 20,64 20,44"
+                fill="rgba(43,149,255,0.2)"
+                stroke="#2b95ff"
+                strokeWidth="1.2"
+              />
+              <line x1="76" y1="20" x2="144" y2="20" stroke="#ed6748" strokeWidth="1.5" opacity="0.88" />
+              <line x1="56" y1="54" x2="128" y2="54" stroke="#4bd0ec" strokeWidth="1.2" opacity="0.75" />
+            </g>
+          </g>
+
+          {/* Horizontal Coral-Orange / Cyan Cyberpunk Data-Tear Glitch Slices */}
+          <g
+            key={`slices-${glitchKey}`}
+            className={sliceClass}
+            style={{ mixBlendMode: "screen" }}
+          >
+            <rect x="44" y="218" width="168" height="3.5" fill="#4bd0ec" opacity="0.85" />
+            <rect x="218" y="220" width="194" height="2.5" fill="#ed6748" opacity="0.92" />
+            <rect x="92" y="297" width="276" height="4" fill="#ed6748" opacity="0.7" />
+            <rect x="108" y="301" width="260" height="3" fill="#4bd0ec" opacity="0.78" />
+            <rect x="148" y="366" width="212" height="3" fill="#4bd0ec" opacity="0.82" />
+            <rect x="122" y="369" width="140" height="2" fill="#ed6748" opacity="0.9" />
+          </g>
+        </svg>
+      </div>
+
+      {/* Bottom accent bar: cyan micro-grid + glowing angled coral-orange slash bars */}
+      <div className="relative z-10 flex items-center justify-between gap-4 border-t border-[#3cc9e8]/18 bg-[#05090e]/85 px-6 py-4">
+        <div className="flex items-center gap-3">
+          <div className="grid grid-cols-3 gap-1" aria-hidden="true">
+            <span className="h-2.5 w-2 bg-[#4bd0ec] shadow-[0_0_8px_rgba(75,208,236,0.7)]" />
+            <span className="h-2.5 w-2 bg-[#2b95ff]/80" />
+            <span className="h-2.5 w-2 bg-[#ed6748]/85" />
+            <span className="h-2.5 w-2 bg-[#3cc9e8]/45" />
+            <span className="h-2.5 w-2 bg-[#ddf4f9]/90" />
+            <span className="h-2.5 w-2 bg-[#4bd0ec]/70" />
+          </div>
+          <div className="font-mono text-[9px] leading-tight tracking-[0.18em]">
+            <div className="chroma-white">ORBITAL CORE</div>
+            <div className="text-[#ed6748]/90">SYNC // GLITCH-LOCK</div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5].map((idx) => (
+            <span
+              key={idx}
+              className="h-7 w-2.5 -skew-x-[24deg] bg-[#ed6748] shadow-[0_0_12px_rgba(237,103,72,0.55)]"
+              style={{ opacity: 0.42 + idx * 0.11 }}
+            />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -216,17 +685,48 @@ export function LoginGate({
   missingEnvVars,
   callbackUrl,
 }: LoginGateProps) {
-  const [utcTime, setUtcTime] = useState<string>("--:--:-- UTC");
-  const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [activeGlitch, setActiveGlitch] = useState<GlitchVariant | null>(null);
+  const [glitchKey, setGlitchKey] = useState(0);
+  const lastVariantRef = useRef<GlitchVariant | null>(null);
+  const lastTriggerAtRef = useRef<number>(0);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const updateClock = () => {
-      setUtcTime(`${new Date().toISOString().slice(11, 19)} UTC`);
+    return () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
     };
-    updateClock();
-    const timer = setInterval(updateClock, 1000);
-    return () => clearInterval(timer);
   }, []);
+
+  const triggerRandomGlitch = useCallback((minIntervalMs: number) => {
+    const now = Date.now();
+    if (now - lastTriggerAtRef.current < minIntervalMs) return;
+    lastTriggerAtRef.current = now;
+
+    const candidates = GLITCH_VARIANTS.filter(
+      (v) => v.id !== lastVariantRef.current
+    );
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    lastVariantRef.current = picked.id;
+
+    setActiveGlitch(picked.id);
+    setGlitchKey((prev) => prev + 1);
+
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
+      setActiveGlitch(null);
+    }, picked.durationMs);
+  }, []);
+
+  const handleEnterGlitch = useCallback(
+    () => triggerRandomGlitch(160),
+    [triggerRandomGlitch]
+  );
+
+  const handleMoveGlitch = useCallback(
+    () => triggerRandomGlitch(400),
+    [triggerRandomGlitch]
+  );
 
   const activeError = errorCode
     ? ERROR_MESSAGES[errorCode] ?? ERROR_MESSAGES.oauth_error
@@ -246,276 +746,192 @@ export function LoginGate({
   };
 
   return (
-    <div className="fui-chroma-grid relative flex min-h-screen w-full flex-col p-3 sm:p-4 lg:p-5">
-      {/* Atmospheric vignette, micro-scanlines, and subtle optical film grain */}
+    <div className="fui-chroma-grid relative flex min-h-screen w-full items-center justify-center p-4 sm:p-6 lg:p-10">
       <div className="fui-grunge-overlay" aria-hidden="true" />
       <div className="fui-grain-layer" aria-hidden="true" />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-[1620px] flex-1 flex-col">
-        {/* Top Minimalist Command Bar matching dashboard chrome */}
-        <header className="mb-6 pb-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="fui-white-pill rounded-[2px] px-3 py-1 font-mono text-[10px] font-semibold tracking-[0.2em]">
-                CT / 0.873.2 // PL.98
-              </div>
+      {/* Large Commanding Centered FUI Auth Console */}
+      <main className="fui-zone relative z-10 grid w-full max-w-[1160px] grid-cols-1 overflow-hidden md:min-h-[660px] md:grid-cols-[430px_minmax(0,1fr)] lg:min-h-[700px] lg:grid-cols-[500px_minmax(0,1fr)]">
+        {/* Left Orbital Astrolabe Panel */}
+        <div className="hidden md:block">
+          <OrbitalAstrolabePanel
+            activeGlitch={activeGlitch}
+            glitchKey={glitchKey}
+            onEnterGlitch={handleEnterGlitch}
+            onMoveGlitch={handleMoveGlitch}
+          />
+        </div>
 
-              <div className="hidden items-center gap-2 sm:flex" aria-hidden="true">
-                <span className="h-4 w-4 border-2 border-[#3cc9e8]/75" />
-                <span className="h-4 w-4 border-2 border-[#b7c9cd]/65" />
-                <span className="h-4 w-1.5 bg-[#3cc9e8]" />
-                <span className="h-4 w-1 bg-[#ed6748]/70" />
+        {/* Right Primary Access Gate Column */}
+        <section className="flex flex-col justify-between p-8 sm:p-12 lg:p-14">
+          <div>
+            {/* Minimal Top Status Bar */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="fui-white-pill rounded-[2px] px-3.5 py-1 font-mono text-[11px] font-semibold tracking-[0.22em]">
+                CT // A25X
               </div>
-
-              <div className="flex items-center gap-2 border-l border-[#3cc9e8]/20 pl-3 font-mono text-[10px] tracking-[0.18em] text-[#8ba2a8]">
-                <span className="h-1.5 w-1.5 bg-[#ed6748] animate-fui-pulse" />
-                <span className="text-[#ed6748]">ACCESS GATE</span>
-                <span className="text-[#2b3c42]">{"//"}</span>
-                <span>CLEARANCE REQUIRED</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4 sm:justify-end">
-              <div className="flex items-center gap-3 font-mono text-[10px] tracking-[0.16em]">
-                <span className="text-[#566b72]">TERMINAL PORT</span>
-                <span className="chroma-teal">AUTH-V1.0</span>
-                <span className="text-[#4a5c63]">|</span>
-                <span className="text-[#789198]">{utcTime}</span>
-              </div>
-
-              <div className="flex items-center gap-2 border border-[#ed6748]/55 bg-[#1c100e] px-2.5 py-1 font-mono text-[10px] tracking-[0.18em] text-[#ed6748]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#ed6748] animate-fui-pulse" />
-                LOCKED
+              <div className="flex items-center gap-2.5 font-mono text-[11px] tracking-[0.22em] text-[#ed6748]">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#ed6748] animate-fui-pulse" />
+                <span>GATE LOCKED</span>
               </div>
             </div>
-          </div>
 
-          <div className="mt-3 flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full border border-[#3cc9e8]/70" />
-            <div className="fui-hairline flex-1" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9]/80" />
-          </div>
-        </header>
-
-        {/* Centered FUI Authentication Console */}
-        <main className="mx-auto my-auto grid w-full max-w-[920px] grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_310px]">
-          {/* Primary Access Clearance Panel */}
-          <section className="fui-zone flex flex-col justify-between p-5 sm:p-7">
-            <div>
-              {/* Top pill & protocol tag */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-mono text-[9px] tracking-[0.22em] text-[#556b72]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
-                  <span>IDENTITY HANDSHAKE</span>
-                  <span className="text-[#2b3c42]">{"//"}</span>
-                  <span className="text-[#9cb4b9]">GOOGLE OIDC</span>
-                </div>
-                <div className="fui-white-pill rounded-[2px] px-2.5 py-0.5 font-mono text-[9px] font-semibold tracking-[0.18em]">
-                  13 / 3.65.2 // GATE
-                </div>
-              </div>
-
-              {/* Hero Display */}
-              <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
-                <div>
-                  <div className="flex items-baseline gap-3">
-                    <h1 className="chroma-red font-sans text-5xl font-light leading-none tracking-[0.1em] sm:text-[56px]">
-                      A25X
-                    </h1>
-                    <span className="chroma-teal font-sans text-xl font-light tracking-[0.2em] sm:text-2xl">
-                      CONTROL TOWER
-                    </span>
-                  </div>
-                  <p className="chroma-white mt-2 font-mono text-[10px] tracking-[0.2em] opacity-85">
-                    SYNTHESIS PORT B3 // OPERATOR VERIFICATION
-                  </p>
-                </div>
-
-                {/* Vertical 4-dot telemetry stack */}
-                <div className="hidden items-center gap-2.5 sm:flex">
-                  <div className="flex flex-col gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#ed6748]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#3cc9e8]" />
-                  </div>
-                  <div className="space-y-1 font-mono text-[8px] leading-none tracking-[0.14em]">
-                    <div className="text-[#8ba2a8]">OAUTH-2.0</div>
-                    <div className="text-[#697e85]">PKCE-S256</div>
-                    <div className="text-[#ed6748]">GATE LOCKED</div>
-                    <div className="text-[#3cc9e8]">TLS READY</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="fui-hairline my-5" />
-
-              {/* Operator Brief */}
-              <p className="max-w-xl font-sans text-sm leading-relaxed tracking-[0.04em] text-[#9cb4b9]">
-                Operator clearance is required to access live Control Tower telemetry,
-                node matrix diagnostics, and synthesis port controls. Authenticate with
-                your Google account to establish an encrypted session.
+            {/* Large Hero Heading */}
+            <div className="mt-10">
+              <h1 className="chroma-teal font-sans text-4xl font-light tracking-[0.2em] sm:text-5xl lg:text-[54px] lg:leading-[1.08]">
+                CONTROL TOWER
+              </h1>
+              <p className="mt-4 max-w-lg font-sans text-base leading-relaxed text-[#8ba2a8] sm:text-lg">
+                Sign in with an authorized Google account to access telemetry and node controls.
               </p>
+            </div>
 
-              {/* Error or Configuration Alert */}
-              {activeError && (
-                <div
-                  role="alert"
-                  className="mt-5 border border-[#ed6748]/55 bg-[#1b0f0d]/90 p-3.5"
-                >
-                  <div className="flex items-center justify-between gap-2 font-mono text-[9px] tracking-[0.18em] text-[#ed6748]">
-                    <span className="flex items-center gap-2">
-                      <span className="h-1.5 w-1.5 bg-[#ed6748]" />
-                      {activeError.code}
-                    </span>
-                    <span>ALERT</span>
-                  </div>
-                  <div className="mt-1.5 font-sans text-xs font-medium tracking-[0.12em] text-[#f3d4cd]">
-                    {activeError.title}
-                  </div>
-                  <p className="mt-1 font-mono text-[10px] leading-relaxed text-[#b79088]">
-                    {activeError.detail}
-                  </p>
+            <div className="fui-hairline my-9" />
 
-                  {!configured && missingEnvVars.length > 0 && (
-                    <div className="mt-3 border-t border-[#ed6748]/25 pt-2.5 font-mono text-[10px] text-[#c8dce2]">
-                      <div className="text-[9px] tracking-[0.16em] text-[#ed6748]">
-                        MISSING ENV VARS:
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-1.5">
-                        {missingEnvVars.map((envVar) => (
-                          <code
-                            key={envVar}
-                            className="border border-[#ed6748]/35 bg-[#080b0e] px-2 py-0.5 text-[10px] text-[#ddf4f9]"
-                          >
-                            {envVar}
-                          </code>
-                        ))}
-                      </div>
-                      <div className="mt-2.5 text-[9px] tracking-[0.14em] text-[#789198]">
-                        AUTHORIZED REDIRECT URI:
-                      </div>
-                      <code className="mt-1 block break-all border border-[#3cc9e8]/25 bg-[#080b0e] px-2 py-1 text-[10px] text-[#3cc9e8]">
-                        {callbackUrl}
-                      </code>
-                    </div>
-                  )}
+            {/* Alert Banner (only shown when an error or missing config exists) */}
+            {activeError && (
+              <div
+                role="alert"
+                className="mb-6 border border-[#ed6748]/60 bg-[#1b0f0d]/90 p-5"
+              >
+                <div className="font-mono text-xs font-semibold tracking-[0.18em] text-[#ed6748]">
+                  {activeError.title}
                 </div>
-              )}
+                <p className="mt-1.5 font-mono text-xs leading-relaxed text-[#d4aba3]">
+                  {activeError.detail}
+                </p>
 
-              {/* Primary Google OAuth Trigger */}
-              <div className="mt-6">
+                {!configured && missingEnvVars.length > 0 && (
+                  <div className="mt-3 border-t border-[#ed6748]/25 pt-2.5 font-mono text-[11px] text-[#789198]">
+                    <div>Missing: {missingEnvVars.join(", ")}</div>
+                    <div className="mt-1 break-all text-[#3cc9e8]">{callbackUrl}</div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Oversized Tactical Module Stack inspired by XR 105 & XR 233 [INT] */}
+            <div className="space-y-5">
+              {/* Row 8: Outlined Dark Clearance Strip */}
+              <div className="flex items-center gap-4">
+                <div className="fui-chamfer flex flex-1 items-center justify-between gap-4 border border-[#ed6748]/45 bg-[#0a0f14]/90 p-3.5 pr-4 shadow-[inset_0_0_28px_rgba(0,0,0,0.78)]">
+                  <div className="flex min-w-0 items-center gap-4">
+                    <div className="fui-chamfer flex h-14 w-14 shrink-0 items-center justify-center bg-[#ed6748] shadow-[0_0_18px_rgba(237,103,72,0.38)]">
+                      <TacticalGlyph />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] tracking-[0.2em] text-[#ed6748]">
+                        CLEARANCE NODE // OIDC
+                      </div>
+                      <div className="truncate font-sans text-lg font-semibold tracking-[0.15em] text-[#e4f6fa] sm:text-xl">
+                        ALLICINLABS.COM
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 font-mono text-[10px] tracking-[0.14em] text-[#789198]">
+                        <span>TLS 1.3</span>
+                        <span className="text-[#ed6748]/60">•</span>
+                        <span>PKCE S256</span>
+                        <span className="text-[#ed6748]/60">•</span>
+                        <span className="text-[#3cc9e8]">READY</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Inset vertical luminous cyan meter bar */}
+                  <div className="flex h-14 w-5 shrink-0 flex-col justify-end border border-[#3cc9e8]/30 bg-[#05080b] p-0.5">
+                    <span className="h-8 w-full bg-[#4bd0ec] shadow-[0_0_12px_rgba(75,208,236,0.75)]" />
+                  </div>
+                </div>
+
+                {/* Floating coral index numeral */}
+                <span
+                  className="chroma-red hidden w-8 text-right font-sans text-3xl font-medium tracking-[0.06em] sm:inline-block"
+                  aria-hidden="true"
+                >
+                  8
+                </span>
+              </div>
+
+              {/* Row 9: Solid Inverted Luminous Coral-Salmon Primary Action Button */}
+              <div className="flex items-center gap-4">
                 <button
                   type="button"
                   onClick={handleGoogleSignIn}
+                  onMouseEnter={handleEnterGlitch}
+                  onMouseMove={handleMoveGlitch}
+                  onFocus={handleEnterGlitch}
                   disabled={!configured || isRedirecting}
-                  className={`fui-chamfer group relative flex w-full items-center justify-between border px-5 py-3.5 text-left transition-all ${
+                  className={`fui-chamfer group flex flex-1 items-center justify-between gap-4 p-4 pr-4 text-left transition-all ${
                     configured
-                      ? "cursor-pointer border-[#3cc9e8]/75 bg-[#0b1820]/95 text-[#e4f6fa] shadow-[0_0_24px_rgba(60,201,232,0.14)] hover:border-[#4bd0ec] hover:bg-[#0f232e] hover:shadow-[0_0_30px_rgba(60,201,232,0.24)] active:translate-y-[1px]"
-                      : "cursor-not-allowed border-[#3cc9e8]/20 bg-[#0a1015]/70 text-[#556a75]"
+                      ? "cursor-pointer bg-[#ed6748] text-[#080b0e] shadow-[0_0_32px_rgba(237,103,72,0.32)] hover:bg-[#f47557] hover:shadow-[0_0_44px_rgba(237,103,72,0.5)] active:translate-y-[1px]"
+                      : "cursor-not-allowed border border-[#3cc9e8]/20 bg-[#0d141a] text-[#556a75]"
                   }`}
                 >
-                  <span className="flex items-center gap-3.5">
-                    <span className="flex h-8 w-8 items-center justify-center border border-[#3cc9e8]/40 bg-[#070d12]">
-                      <GoogleGlyph />
-                    </span>
-                    <span className="flex flex-col">
-                      <span className="font-sans text-sm font-semibold tracking-[0.16em] text-[#e4f6fa]">
-                        {isRedirecting
-                          ? "INITIATING GOOGLE HANDSHAKE..."
-                          : "SIGN IN WITH GOOGLE"}
-                      </span>
-                      <span className="font-mono text-[9px] tracking-[0.16em] text-[#6d8790] group-hover:text-[#3cc9e8]">
-                        {configured
-                          ? "OAUTH 2.0 + OPENID CONNECT // ENCRYPTED SESSION"
-                          : "CONFIGURE GOOGLE OAUTH ENV VARS TO ENABLE"}
-                      </span>
-                    </span>
-                  </span>
-
-                  <span className="flex items-center gap-2 font-mono text-[10px] tracking-[0.18em] text-[#3cc9e8]">
+                  <div className="flex min-w-0 items-center gap-4">
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        configured ? "bg-[#3cc9e8] animate-fui-pulse" : "bg-[#ed6748]"
+                      className={`fui-chamfer flex h-16 w-16 shrink-0 items-center justify-center transition-colors ${
+                        configured
+                          ? "bg-[#090e13] shadow-[inset_0_0_14px_rgba(60,201,232,0.2)] group-hover:bg-[#0d1720]"
+                          : "bg-[#080b0e]"
                       }`}
-                    />
-                    <span className="hidden sm:inline">
-                      {isRedirecting ? "SYNC" : "PROCEED →"}
+                    >
+                      <GoogleGlyph className="h-8 w-8" />
                     </span>
-                  </span>
-                </button>
-              </div>
-            </div>
 
-            {/* Bottom Micro Telemetry Footer */}
-            <div className="mt-7 border-t border-[#3cc9e8]/15 pt-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] tracking-[0.16em] text-[#52646b]">
-                <span>SESSION TTL // 7 DAYS</span>
-                <span className="text-[#3cc9e8]/80">SCOPE // OPENID EMAIL PROFILE</span>
-              </div>
-            </div>
-          </section>
-
-          {/* Right Security Telemetry Side Panel */}
-          <aside className="fui-zone flex flex-col justify-between gap-5 p-5">
-            <div>
-              <div className="flex items-center justify-between font-mono text-[8px] tracking-[0.2em] text-[#52646b]">
-                <span>SECURITY TELEMETRY</span>
-                <span className="text-[#3cc9e8]">CLEARANCE L2</span>
-              </div>
-
-              <div className="mt-3 flex justify-center">
-                <SecurityRing />
-              </div>
-
-              <div className="fui-hairline my-4" />
-
-              {/* 2x2 Diagonal-Wedge Port Tiles */}
-              <div className="grid grid-cols-2 gap-2.5">
-                {SECURITY_NODES.map((node) => (
-                  <div key={node.id} className="flex items-center gap-2">
-                    <span className="fui-port-tile-active flex h-8 w-8 shrink-0 items-center justify-center">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#ddf4f9] shadow-[0_0_6px_#ddf4f9]" />
-                    </span>
-                    <div className="min-w-0 font-mono leading-tight">
-                      <div className="truncate text-[8px] tracking-[0.12em] text-[#3cc9e8]">
-                        {node.code}
+                    <div className="min-w-0">
+                      <div
+                        className={`font-mono text-[10px] font-semibold tracking-[0.2em] ${
+                          configured ? "text-[#080b0e]/75" : "text-[#556a75]"
+                        }`}
+                      >
+                        OPERATOR AUTHENTICATION
                       </div>
-                      <div className="truncate text-[9px] tracking-[0.1em] text-[#b4cad0]">
-                        {node.label}
+                      <div
+                        className={`mt-0.5 truncate font-sans text-xl font-bold tracking-[0.14em] sm:text-2xl ${
+                          configured ? "text-[#080b0e]" : "text-[#556a75]"
+                        }`}
+                      >
+                        {isRedirecting ? "REDIRECTING..." : "SIGN IN WITH GOOGLE"}
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* Oscilloscope status readout */}
-            <div className="fui-osc-grid border border-[#3cc9e8]/20 p-3">
-              <div className="flex items-center justify-between font-mono text-[8px] tracking-[0.18em] text-[#556a75]">
-                <span>NODE STATUS</span>
-                <span className={configured ? "text-[#3cc9e8]" : "text-[#ed6748]"}>
-                  {configured ? "READY" : "SETUP REQ"}
+                  {/* Signature inset luminous sky-cyan vertical bar */}
+                  <span
+                    className={`flex h-14 w-5 shrink-0 flex-col justify-center p-0.5 ${
+                      configured ? "bg-[#090e13]" : "border border-[#3cc9e8]/20 bg-[#05080b]"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    <span
+                      className={`w-full transition-all ${
+                        configured
+                          ? isRedirecting
+                            ? "h-full bg-[#ddf4f9] animate-fui-pulse shadow-[0_0_14px_#ddf4f9]"
+                            : "h-10 bg-[#4bd0ec] shadow-[0_0_14px_rgba(75,208,236,0.9)] group-hover:h-full"
+                          : "h-2 bg-[#ed6748]/40"
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {/* Floating coral index numeral */}
+                <span
+                  className="chroma-red hidden w-8 text-right font-sans text-3xl font-medium tracking-[0.06em] sm:inline-block"
+                  aria-hidden="true"
+                >
+                  9
                 </span>
               </div>
-              <div className="mt-2 space-y-1.5 font-mono text-[9px] tracking-[0.14em]">
-                <div className="flex justify-between">
-                  <span className="text-[#556a75]">HOST</span>
-                  <span className="text-[#9cb4b9]">CONTROLTOWER-VM</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#556a75]">ZONE</span>
-                  <span className="text-[#9cb4b9]">US-WEST1-B</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#556a75]">COOKIE</span>
-                  <span className="text-[#3cc9e8]">HTTPONLY / LAX</span>
-                </div>
-              </div>
             </div>
-          </aside>
-        </main>
-      </div>
+          </div>
+
+          {/* Subtle Footer */}
+          <div className="mt-10 flex items-center justify-between border-t border-[#3cc9e8]/15 pt-5 font-mono text-[11px] tracking-[0.18em] text-[#52646b]">
+            <span>GOOGLE OAUTH 2.0</span>
+            <span className="text-[#3cc9e8]/75">ENCRYPTED SESSION</span>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
