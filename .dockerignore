@@ -8,4 +8,5 @@ npm-debug.log*
 .env*
 Dockerfile
 compose.yml
+Caddyfile
 .agents

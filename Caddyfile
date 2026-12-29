@@ -1,0 +1,12 @@
+www.allicinlabs.com {
+	redir https://allicinlabs.com{uri} permanent
+}
+
+allicinlabs.com {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+:80 {
+	reverse_proxy web:3000
+}

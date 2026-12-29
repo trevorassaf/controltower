@@ -1,5 +1,6 @@
 "use client";
 
+import type { SessionUser } from "@/lib/auth";
 import type { CommandTab, CommandTabId } from "./types";
 
 interface TopCommandBarProps {
@@ -10,6 +11,18 @@ interface TopCommandBarProps {
   utcTime: string;
   isLive: boolean;
   onToggleLive: () => void;
+  user: SessionUser;
+  isSigningOut: boolean;
+  onSignOut: () => void;
+}
+
+function getInitials(name: string, email: string): string {
+  const source = name.trim() || email.trim();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 export function TopCommandBar({
@@ -20,7 +33,11 @@ export function TopCommandBar({
   utcTime,
   isLive,
   onToggleLive,
+  user,
+  isSigningOut,
+  onSignOut,
 }: TopCommandBarProps) {
+  const initials = getInitials(user.name, user.email);
   return (
     <header className="mb-4 pb-3">
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -73,8 +90,8 @@ export function TopCommandBar({
           </nav>
         </div>
 
-        {/* Right: Minimal Terminal Port Metadata + Live Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-4 xl:justify-end">
+        {/* Right: Minimal Terminal Port Metadata + Live Toggle + Operator Identity */}
+        <div className="flex flex-wrap items-center justify-between gap-3 xl:justify-end">
           <div className="flex items-center gap-3 font-mono text-[10px] tracking-[0.16em]">
             <span className="text-[#566b72]">TERMINAL PORT</span>
             <span className="chroma-teal">{screenVersion}</span>
@@ -98,6 +115,45 @@ export function TopCommandBar({
             />
             {isLive ? "SYNC LIVE" : "PAUSED"}
           </button>
+
+          {/* Authenticated Operator Identity + Sign Out */}
+          <div className="flex items-center gap-2 border-l border-[#3cc9e8]/20 pl-3">
+            <div
+              className="flex items-center gap-2 border border-[#3cc9e8]/25 bg-[#091117]/90 px-2 py-0.5"
+              title={`${user.name} (${user.email})`}
+            >
+              {user.picture ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={user.picture}
+                  alt={user.name}
+                  referrerPolicy="no-referrer"
+                  className="h-5 w-5 border border-[#3cc9e8]/50 object-cover"
+                />
+              ) : (
+                <span className="flex h-5 w-5 items-center justify-center border border-[#3cc9e8]/50 bg-[#0c1a22] font-mono text-[9px] font-semibold text-[#ddf4f9]">
+                  {initials}
+                </span>
+              )}
+              <div className="hidden max-w-[140px] flex-col leading-none sm:flex">
+                <span className="truncate font-mono text-[9px] tracking-[0.12em] text-[#ddf4f9]">
+                  {user.name.toUpperCase()}
+                </span>
+                <span className="mt-0.5 truncate font-mono text-[8px] tracking-[0.08em] text-[#5e737a]">
+                  {user.email}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              disabled={isSigningOut}
+              className="cursor-pointer border border-[#ed6748]/40 bg-[#140c0b]/90 px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] text-[#ed6748] transition-colors hover:border-[#ed6748] hover:bg-[#ed6748]/15 disabled:opacity-50"
+            >
+              {isSigningOut ? "EXIT..." : "SIGN OUT"}
+            </button>
+          </div>
         </div>
       </div>
 

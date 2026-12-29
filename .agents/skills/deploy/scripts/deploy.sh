@@ -52,12 +52,13 @@ sudo docker compose ps"
   --quiet \
   --command="$REMOTE_CMD"
 
-URL="http://${EXTERNAL_IP}${HEALTH_PATH}"
+SITE_URL="${SITE_URL:-https://allicinlabs.com}"
+URL="${SITE_URL%/}${HEALTH_PATH}"
 echo "==> Verifying live endpoint: ${URL}"
 
 HTTP_CODE=""
 for attempt in 1 2 3 4 5 6; do
-  HTTP_CODE="$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "$URL" || true)"
+  HTTP_CODE="$(curl -sSL -o /dev/null -w "%{http_code}" --max-time 10 "$URL" || true)"
   if [[ "$HTTP_CODE" == "200" ]]; then
     echo "==> Deploy succeeded! Live at: ${URL} (HTTP ${HTTP_CODE})"
     exit 0

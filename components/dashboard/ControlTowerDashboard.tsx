@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import type { SessionUser } from "@/lib/auth";
 import { DiagnosticsColumn } from "./DiagnosticsColumn";
 import { LiveFeedsColumn } from "./LiveFeedsColumn";
 import { SchematicCoreColumn } from "./SchematicCoreColumn";
@@ -14,7 +16,12 @@ import {
   type LiveFeedChannel,
 } from "./types";
 
-export function ControlTowerDashboard() {
+interface ControlTowerDashboardProps {
+  user: SessionUser;
+}
+
+export function ControlTowerDashboard({ user }: ControlTowerDashboardProps) {
+  const router = useRouter();
   const [activeTabId, setActiveTabId] = useState<CommandTabId>("data-flow");
   const [feeds, setFeeds] = useState<LiveFeedChannel[]>(INITIAL_FEEDS);
   const [selectedUnitId, setSelectedUnitId] = useState<string>(TACTICAL_UNITS[2].id);
@@ -22,6 +29,7 @@ export function ControlTowerDashboard() {
   const [coreBoost, setCoreBoost] = useState<number>(0);
   const [meterOverride, setMeterOverride] = useState<{ left?: number; right?: number }>({});
   const [isLive, setIsLive] = useState<boolean>(true);
+  const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
   const [tick, setTick] = useState<number>(0);
   const [utcTime, setUtcTime] = useState<string>("--:--:-- UTC");
 
@@ -85,6 +93,17 @@ export function ControlTowerDashboard() {
     setTick((prev) => prev + 1);
   };
 
+  const handleSignOut = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  };
+
   return (
     <div className="fui-chroma-grid relative min-h-screen w-full p-3 sm:p-4 lg:p-5">
       {/* Atmospheric vignette, micro-scanlines, and subtle optical film grain */}
@@ -101,6 +120,9 @@ export function ControlTowerDashboard() {
           utcTime={utcTime}
           isLive={isLive}
           onToggleLive={() => setIsLive((prev) => !prev)}
+          user={user}
+          isSigningOut={isSigningOut}
+          onSignOut={handleSignOut}
         />
 
         {/* Main 3-Column Dark Optical FUI Grid */}
