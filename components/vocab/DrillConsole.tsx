@@ -433,7 +433,7 @@ export function DrillConsole({
                   isActiveSession
                     ? "border-[#3cc9e8] bg-[#3cc9e8]/10"
                     : isCompleted
-                      ? "border-[#39e58c]/35 bg-[#07150f]/90"
+                      ? "border-[#789198]/30 bg-[#080c10]/85"
                       : isDue
                         ? "border-[#ed6748]/50 bg-[#150e0e]/75"
                         : "border-[#3cc9e8]/15 bg-[#080c10]/85"
@@ -444,7 +444,7 @@ export function DrillConsole({
                   <span
                     className={
                       isCompleted
-                        ? "text-[#39e58c]"
+                        ? "text-[#8ba5ad]"
                         : isInProgress
                           ? "text-[#ddf4f9] animate-fui-pulse"
                           : isDue
@@ -476,7 +476,7 @@ export function DrillConsole({
                     <button
                       type="button"
                       onClick={() => void onLoadSession(slot.sessionId!)}
-                      className="border border-[#39e58c]/50 px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] text-[#39e58c] transition-colors hover:bg-[#39e58c] hover:text-[#040a07]"
+                      className="border border-[#789198]/45 px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] text-[#9eb5bc] transition-colors hover:border-[#ddf4f9]/70 hover:text-[#ddf4f9]"
                     >
                       REVIEW
                     </button>

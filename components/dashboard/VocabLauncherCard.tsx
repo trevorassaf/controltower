@@ -47,7 +47,7 @@ export function VocabLauncherCard() {
           ]).map((slot) => {
             const cls =
               slot.status === "completed"
-                ? "border-[#39e58c]/70 bg-[#39e58c]/14 text-[#8ff5bd]"
+                ? "border-[#789198]/45 bg-[#789198]/10 text-[#9eb5bc]"
                 : slot.status === "due"
                   ? "border-[#ed6748]/70 bg-[#ed6748]/14 text-[#ff9379]"
                   : slot.status === "in_progress"
