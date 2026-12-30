@@ -47,19 +47,27 @@ export function VocabLauncherCard() {
           ]).map((slot) => {
             const cls =
               slot.status === "completed"
-                ? "border-[#789198]/45 bg-[#789198]/10 text-[#9eb5bc]"
-                : slot.status === "due"
-                  ? "border-[#ed6748]/70 bg-[#ed6748]/14 text-[#ff9379]"
-                  : slot.status === "in_progress"
-                    ? "border-[#ddf4f9]/70 bg-[#ddf4f9]/12 text-[#ddf4f9]"
-                    : "border-[#3cc9e8]/20 text-[#5e747c]";
+                ? "border-[#39e58c]/70 bg-[#39e58c]/14 text-[#8ff5bd]"
+                : slot.status === "overdue"
+                  ? "border-[#f58a38]/75 bg-[#f58a38]/16 text-[#ffb878]"
+                  : slot.status === "due"
+                    ? "border-[#3cc9e8]/65 bg-[#3cc9e8]/12 text-[#ddf4f9]"
+                    : slot.status === "in_progress"
+                      ? "border-[#ddf4f9]/70 bg-[#ddf4f9]/12 text-[#ddf4f9]"
+                      : "border-[#3cc9e8]/20 text-[#5e747c]";
             return (
               <span
                 key={slot.slot}
                 className={`border px-2 py-0.5 ${cls}`}
               >
                 {slot.scheduledTime}{" "}
-                {slot.score ? `· ${slot.score}` : slot.status === "due" ? "· DUE" : ""}
+                {slot.score
+                  ? `· ${slot.score}`
+                  : slot.status === "overdue"
+                    ? "· OVERDUE"
+                    : slot.status === "due"
+                      ? "· DUE"
+                      : ""}
               </span>
             );
           })}

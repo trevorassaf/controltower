@@ -479,12 +479,13 @@ export function buildVocabOverview(): VocabOverview {
       };
     }
 
+    const isOverdue = hour >= item.scheduledHour + 2;
     const isDue = hour >= item.startHour;
     return {
       slot: item.slot,
       label: item.label,
       scheduledTime: item.scheduledTime,
-      status: isDue ? "due" : "upcoming",
+      status: isOverdue ? "overdue" : isDue ? "due" : "upcoming",
       sessionId: null,
       score: null,
       correctCount: null,

@@ -424,6 +424,7 @@ export function DrillConsole({
               session !== null && slot.sessionId === session.id;
             const isCompleted = slot.status === "completed";
             const isInProgress = slot.status === "in_progress";
+            const isOverdue = slot.status === "overdue";
             const isDue = slot.status === "due";
 
             return (
@@ -433,10 +434,12 @@ export function DrillConsole({
                   isActiveSession
                     ? "border-[#3cc9e8] bg-[#3cc9e8]/10"
                     : isCompleted
-                      ? "border-[#789198]/30 bg-[#080c10]/85"
-                      : isDue
-                        ? "border-[#ed6748]/50 bg-[#150e0e]/75"
-                        : "border-[#3cc9e8]/15 bg-[#080c10]/85"
+                      ? "border-[#39e58c]/55 bg-[#071a11]/90"
+                      : isOverdue
+                        ? "border-[#f58a38]/70 bg-[#1c1108]/85"
+                        : isDue
+                          ? "border-[#3cc9e8]/55 bg-[#09151d]/85"
+                          : "border-[#3cc9e8]/15 bg-[#080c10]/85"
                 }`}
               >
                 <div className="flex items-center justify-between font-mono text-[9px] tracking-[0.18em]">
@@ -444,21 +447,25 @@ export function DrillConsole({
                   <span
                     className={
                       isCompleted
-                        ? "text-[#8ba5ad]"
+                        ? "text-[#39e58c]"
                         : isInProgress
                           ? "text-[#ddf4f9] animate-fui-pulse"
-                          : isDue
-                            ? "text-[#ed6748]"
-                            : "text-[#556a75]"
+                          : isOverdue
+                            ? "text-[#f58a38]"
+                            : isDue
+                              ? "text-[#3cc9e8]"
+                              : "text-[#556a75]"
                     }
                   >
                     {isCompleted
                       ? `DONE ${slot.score}`
                       : isInProgress
                         ? "IN PROGRESS"
-                        : isDue
-                          ? "DUE NOW"
-                          : "UPCOMING"}
+                        : isOverdue
+                          ? "OVERDUE"
+                          : isDue
+                            ? "DUE NOW"
+                            : "UPCOMING"}
                   </span>
                 </div>
 
@@ -476,7 +483,7 @@ export function DrillConsole({
                     <button
                       type="button"
                       onClick={() => void onLoadSession(slot.sessionId!)}
-                      className="border border-[#789198]/45 px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] text-[#9eb5bc] transition-colors hover:border-[#ddf4f9]/70 hover:text-[#ddf4f9]"
+                      className="border border-[#39e58c]/60 px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] text-[#39e58c] transition-colors hover:bg-[#39e58c] hover:text-[#040a07]"
                     >
                       REVIEW
                     </button>
@@ -494,9 +501,9 @@ export function DrillConsole({
                       disabled={isStarting}
                       onClick={() => void onStartQuiz(slot.slot)}
                       className={`border px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] transition-colors disabled:opacity-50 ${
-                        isDue
-                          ? "border-[#ed6748] bg-[#ed6748]/18 text-[#ff9379] hover:bg-[#ed6748] hover:text-[#05080a]"
-                          : "border-[#3cc9e8]/45 text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#05080a]"
+                        isOverdue
+                          ? "border-[#f58a38] bg-[#f58a38]/18 text-[#ffb878] hover:bg-[#f58a38] hover:text-[#080b0e]"
+                          : "border-[#3cc9e8]/55 text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#05080a]"
                       }`}
                     >
                       {isStarting ? "GEN..." : "LAUNCH"}

@@ -133,7 +133,7 @@ export interface CadenceSlotStatus {
   slot: Exclude<QuizSlot, "bonus">;
   label: string;
   scheduledTime: string;
-  status: "completed" | "in_progress" | "due" | "upcoming";
+  status: "completed" | "in_progress" | "overdue" | "due" | "upcoming";
   sessionId: number | null;
   score: string | null;
   correctCount: number | null;
@@ -191,8 +191,9 @@ export const SLOT_SCHEDULE: Array<{
   label: string;
   scheduledTime: string;
   startHour: number;
+  scheduledHour: number;
 }> = [
-  { slot: "morning", label: "Morning Drill", scheduledTime: "08:00", startHour: 0 },
-  { slot: "afternoon", label: "Afternoon Drill", scheduledTime: "13:00", startHour: 12 },
-  { slot: "evening", label: "Evening Drill", scheduledTime: "19:00", startHour: 18 },
+  { slot: "morning", label: "Morning Drill", scheduledTime: "08:00", startHour: 0, scheduledHour: 8 },
+  { slot: "afternoon", label: "Afternoon Drill", scheduledTime: "13:00", startHour: 12, scheduledHour: 13 },
+  { slot: "evening", label: "Evening Drill", scheduledTime: "19:00", startHour: 18, scheduledHour: 19 },
 ];
