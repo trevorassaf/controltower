@@ -11,6 +11,7 @@ import {
   timingSafeStringEqual,
   verifyOAuthTxToken,
 } from "@/lib/auth";
+import { saveGoogleDriveTokens } from "@/lib/vocab/google-sync";
 
 function redirectWithError(origin: string, errorCode: string, clearTxCookie = true) {
   const loginUrl = new URL("/login", origin);
@@ -63,8 +64,21 @@ export async function GET(request: NextRequest) {
     return redirectWithError(origin, result.code);
   }
 
+  if (tx.driveSync) {
+    saveGoogleDriveTokens({
+      accessToken: result.tokens.accessToken,
+      refreshToken: result.tokens.refreshToken,
+      expiresAt: result.tokens.expiresAt,
+      email: result.user.email,
+      scope: result.tokens.scope,
+    });
+  }
+
   const sessionToken = createSessionToken(result.user);
   const destination = new URL(tx.next || "/", origin);
+  if (tx.driveSync) {
+    destination.searchParams.set("drive_connected", "1");
+  }
   const secure = shouldUseSecureCookies(origin);
 
   const response = NextResponse.redirect(destination);

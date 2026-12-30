@@ -21,12 +21,16 @@ export async function GET(request: NextRequest) {
   }
 
   const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
-  const { token, payload, codeChallenge } = createOAuthTxToken(nextPath);
+  const driveSync = request.nextUrl.searchParams.get("drive_sync") === "1";
+  const { token, payload, codeChallenge } = createOAuthTxToken(nextPath, {
+    driveSync,
+  });
   const googleAuthUrl = buildGoogleAuthUrl({
     origin,
     state: payload.state,
     nonce: payload.nonce,
     codeChallenge,
+    driveSync,
   });
 
   const response = NextResponse.redirect(googleAuthUrl);

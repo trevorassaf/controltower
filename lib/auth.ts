@@ -22,6 +22,7 @@ export interface OAuthTxPayload {
   nonce: string;
   codeVerifier: string;
   next: string;
+  driveSync?: boolean;
   exp: number;
 }
 
@@ -126,7 +127,10 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
   };
 }
 
-export function createOAuthTxToken(next: string): {
+export function createOAuthTxToken(
+  next: string,
+  options?: { driveSync?: boolean }
+): {
   token: string;
   payload: OAuthTxPayload;
   codeChallenge: string;
@@ -144,6 +148,7 @@ export function createOAuthTxToken(next: string): {
     nonce,
     codeVerifier,
     next: sanitizeNextPath(next),
+    driveSync: options?.driveSync ? true : undefined,
     exp: Math.floor(Date.now() / 1000) + OAUTH_TX_TTL_SECONDS,
   };
 
@@ -209,28 +214,49 @@ export function buildGoogleAuthUrl(params: {
   state: string;
   nonce: string;
   codeChallenge: string;
+  driveSync?: boolean;
 }): string {
   const clientId = getEnv("GOOGLE_CLIENT_ID");
   const redirectUri = `${params.origin}/api/auth/google/callback`;
+
+  const scopes = params.driveSync
+    ? "openid email profile https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets"
+    : "openid email profile";
 
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", "openid email profile");
+  url.searchParams.set("scope", scopes);
   url.searchParams.set("state", params.state);
   url.searchParams.set("nonce", params.nonce);
   url.searchParams.set("code_challenge", params.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("prompt", "select_account");
+  if (params.driveSync) {
+    url.searchParams.set("access_type", "offline");
+    url.searchParams.set("include_granted_scopes", "true");
+    url.searchParams.set("prompt", "consent");
+  } else {
+    url.searchParams.set("prompt", "select_account");
+  }
   return url.toString();
 }
 
 interface GoogleTokenResponse {
   access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
   id_token?: string;
   error?: string;
   error_description?: string;
+}
+
+export interface GoogleOAuthTokens {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  scope?: string;
 }
 
 interface GoogleIdTokenClaims {
@@ -309,7 +335,7 @@ export async function exchangeGoogleCodeForUser(params: {
   expectedNonce: string;
   origin: string;
 }): Promise<
-  | { ok: true; user: SessionUser }
+  | { ok: true; user: SessionUser; tokens: GoogleOAuthTokens }
   | { ok: false; code: "token_exchange_failed" | "invalid_token" | "unverified_email" | "unauthorized_account" }
 > {
   const clientId = getEnv("GOOGLE_CLIENT_ID");
@@ -398,6 +424,12 @@ export async function exchangeGoogleCodeForUser(params: {
       email,
       name,
       picture,
+    },
+    tokens: {
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token,
+      expiresAt: Math.floor(Date.now() / 1000) + (tokenData.expires_in ?? 3500),
+      scope: tokenData.scope,
     },
   };
 }

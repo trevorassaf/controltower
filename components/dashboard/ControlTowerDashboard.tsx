@@ -7,6 +7,7 @@ import { DiagnosticsColumn } from "./DiagnosticsColumn";
 import { LiveFeedsColumn } from "./LiveFeedsColumn";
 import { SchematicCoreColumn } from "./SchematicCoreColumn";
 import { TopCommandBar } from "./TopCommandBar";
+import { VocabLauncherCard } from "./VocabLauncherCard";
 import {
   COMMAND_TABS,
   INITIAL_FEEDS,
@@ -124,6 +125,9 @@ export function ControlTowerDashboard({ user }: ControlTowerDashboardProps) {
           isSigningOut={isSigningOut}
           onSignOut={handleSignOut}
         />
+
+        {/* Daily Vocabulary Ops Launcher Strip */}
+        <VocabLauncherCard />
 
         {/* Main 3-Column Dark Optical FUI Grid */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)_295px] xl:grid-cols-[345px_minmax(0,1fr)_315px]">

@@ -8,6 +8,7 @@
   --line-red: rgba(237, 103, 72, 0.14);
   --fui-coral: #ed6748;
   --fui-cyan: #3cc9e8;
+  --fui-green: #39e58c;
   --fui-ice: #d4f3f9;
   --fui-muted: #556a75;
 }
@@ -79,6 +80,14 @@ body {
     -0.8px 0 rgba(237, 103, 72, 0.22),
     0.8px 0 rgba(60, 201, 232, 0.42),
     0 0 10px rgba(60, 201, 232, 0.2);
+}
+
+.chroma-green {
+  color: #39e58c;
+  text-shadow:
+    -0.8px 0 rgba(60, 201, 232, 0.26),
+    0.8px 0 rgba(57, 229, 140, 0.48),
+    0 0 11px rgba(57, 229, 140, 0.28);
 }
 
 .chroma-white {

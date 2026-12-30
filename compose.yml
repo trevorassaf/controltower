@@ -10,6 +10,9 @@ services:
         required: false
     environment:
       - NODE_ENV=production
+      - VOCAB_DB_PATH=/app/data/vocab.db
+    volumes:
+      - vocab_data:/app/data
 
   caddy:
     image: caddy:2-alpine
@@ -29,3 +32,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  vocab_data:

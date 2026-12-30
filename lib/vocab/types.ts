@@ -1,0 +1,157 @@
+export type VocabKind = "word" | "idiom";
+
+export type WordPriority = "high" | "medium" | "low" | "untested";
+
+export type QuizSlot = "morning" | "afternoon" | "evening" | "bonus";
+
+export type QuestionDimension =
+  | "nuanced_context"
+  | "analogies"
+  | "subtle_distractors";
+
+export type SelectionReason = "error_bias" | "discovery" | "targeted";
+
+export type OptionKey = "A" | "B" | "C" | "D";
+
+export type AnswerKey = OptionKey | "IDK";
+
+export interface QuizOption {
+  key: OptionKey;
+  text: string;
+  isCorrect: boolean;
+  explanation: string;
+}
+
+export interface ClientQuizOption {
+  key: OptionKey;
+  text: string;
+  isCorrect?: boolean;
+  explanation?: string;
+}
+
+export interface VocabDefinitionEntry {
+  term: string;
+  partOfSpeech?: string;
+  definition: string;
+}
+
+export interface VocabWord {
+  id: number;
+  term: string;
+  normalizedTerm: string;
+  kind: VocabKind;
+  source: "drive" | "manual";
+  notes: string;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number | null;
+  lastTestedAt: string | null;
+  lastResult: "Correct" | "Incorrect" | null;
+  lastDistractor: string | null;
+  priority: WordPriority;
+  priorityLabel: string;
+  questionTypesTested: QuestionDimension[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SessionQuestionView {
+  id: number;
+  questionIndex: number;
+  wordId: number;
+  term: string;
+  kind: VocabKind;
+  selectionReason: SelectionReason;
+  dimension: QuestionDimension;
+  prompt: string;
+  hint: string;
+  options: ClientQuizOption[];
+  answered: boolean;
+  selectedKey: AnswerKey | null;
+  correctKey?: OptionKey;
+  isCorrect: boolean | null;
+  usedHint: boolean;
+  usageNote?: string;
+  definitions?: VocabDefinitionEntry[];
+  answeredAt: string | null;
+}
+
+export interface QuizSessionView {
+  id: number;
+  sessionDate: string;
+  slot: QuizSlot;
+  label: string;
+  status: "in_progress" | "completed";
+  totalQuestions: number;
+  correctCount: number;
+  generationSource: "gemini" | "cache" | "hybrid" | "imported";
+  summaryNotes: string;
+  createdAt: string;
+  completedAt: string | null;
+  questions: SessionQuestionView[];
+}
+
+export interface CadenceSlotStatus {
+  slot: Exclude<QuizSlot, "bonus">;
+  label: string;
+  scheduledTime: string;
+  status: "completed" | "in_progress" | "due" | "upcoming";
+  sessionId: number | null;
+  score: string | null;
+  correctCount: number | null;
+  totalQuestions: number | null;
+}
+
+export interface VocabOverview {
+  todayDate: string;
+  timezone: string;
+  recommendedSlot: Exclude<QuizSlot, "bonus">;
+  cadence: CadenceSlotStatus[];
+  bonusSessionsToday: number;
+  streakDays: number;
+  stats: {
+    totalWords: number;
+    vocabWordsCount: number;
+    idiomsCount: number;
+    testedWords: number;
+    untestedWords: number;
+    totalAttempts: number;
+    totalCorrect: number;
+    totalIncorrect: number;
+    overallAccuracy: number;
+    highPriorityCount: number;
+    mediumPriorityCount: number;
+    masteredCount: number;
+    cachedQuestionsCount: number;
+  };
+  highPriorityWords: VocabWord[];
+  activeSessionId: number | null;
+  engine: {
+    geminiConfigured: boolean;
+    geminiModel: string;
+    driveConnected: boolean;
+    driveAccountEmail: string | null;
+    lastDrivePullAt: string | null;
+    lastSheetPushAt: string | null;
+    driveDocId: string;
+    sheetId: string;
+  };
+}
+
+export const DIMENSION_LABELS: Record<QuestionDimension, string> = {
+  nuanced_context: "Nuanced Context",
+  analogies: "Analogies",
+  subtle_distractors: "Subtle Distractor Distinctions",
+};
+
+export const SLOT_SCHEDULE: Array<{
+  slot: Exclude<QuizSlot, "bonus">;
+  label: string;
+  scheduledTime: string;
+  startHour: number;
+}> = [
+  { slot: "morning", label: "Morning Drill", scheduledTime: "08:00", startHour: 0 },
+  { slot: "afternoon", label: "Afternoon Drill", scheduledTime: "13:00", startHour: 12 },
+  { slot: "evening", label: "Evening Drill", scheduledTime: "19:00", startHour: 18 },
+];

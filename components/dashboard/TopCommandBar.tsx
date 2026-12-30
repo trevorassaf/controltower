@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import type { SessionUser } from "@/lib/auth";
 import type { CommandTab, CommandTabId } from "./types";
 
@@ -87,6 +88,14 @@ export function TopCommandBar({
                 </button>
               );
             })}
+
+            <Link
+              href="/vocab"
+              className="ml-1 flex items-center gap-1.5 border border-[#ed6748]/65 bg-[#ed6748]/12 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#ffb19d] transition-all hover:bg-[#ed6748] hover:text-[#05080a]"
+            >
+              <span className="h-1.5 w-1.5 bg-[#ed6748]" />
+              <span>MIND // VOCAB</span>
+            </Link>
           </nav>
         </div>
 
