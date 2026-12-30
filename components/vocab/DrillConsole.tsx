@@ -376,9 +376,7 @@ export function DrillConsole({
                     onClick={() => onChangeDrillFormat(opt.id)}
                     className={`border px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] transition-colors ${
                       selected
-                        ? opt.id === "write"
-                          ? "border-[#39e58c] bg-[#39e58c]/18 text-[#9ff7c8]"
-                          : "border-[#3cc9e8] bg-[#3cc9e8]/18 text-[#ddf4f9]"
+                        ? "border-[#3cc9e8] bg-[#3cc9e8]/18 text-[#ddf4f9]"
                         : "border-[#3cc9e8]/20 text-[#667d85] hover:border-[#3cc9e8]/50 hover:text-[#c8dce2]"
                     }`}
                   >
@@ -592,7 +590,7 @@ export function DrillConsole({
                   </p>
                 </div>
                 <div className="border border-[#3cc9e8]/18 bg-[#070b0f]/90 p-3">
-                  <div className="font-mono text-[9px] tracking-[0.18em] text-[#ed6748]">
+                  <div className="font-mono text-[9px] tracking-[0.18em] text-[#3cc9e8]">
                     DIMENSION 03
                   </div>
                   <div className="mt-1 font-sans text-sm font-medium text-[#ddf4f9]">
@@ -602,14 +600,14 @@ export function DrillConsole({
                     Separating target terms from closest near-synonyms.
                   </p>
                 </div>
-                <div className="border border-[#39e58c]/35 bg-[#07150f]/85 p-3">
-                  <div className="font-mono text-[9px] tracking-[0.18em] text-[#39e58c]">
+                <div className="border border-[#3cc9e8]/18 bg-[#070b0f]/90 p-3">
+                  <div className="font-mono text-[9px] tracking-[0.18em] text-[#3cc9e8]">
                     DIMENSION 04 · NEW
                   </div>
-                  <div className="mt-1 font-sans text-sm font-medium text-[#e8f6fa]">
+                  <div className="mt-1 font-sans text-sm font-medium text-[#ddf4f9]">
                     Active Production
                   </div>
-                  <p className="mt-1 text-xs text-[#8db2a1]">
+                  <p className="mt-1 text-xs text-[#6d848c]">
                     Write a real sentence, graded across 4 axes (≥75 graduates).
                   </p>
                 </div>
@@ -632,7 +630,7 @@ export function DrillConsole({
                 type="button"
                 disabled={isStarting}
                 onClick={() => void onStartQuiz("bonus", undefined, "write")}
-                className="border border-[#39e58c]/65 bg-[#39e58c]/12 px-4 py-2.5 font-mono text-xs tracking-[0.16em] text-[#8ff5bd] transition-colors hover:bg-[#39e58c] hover:text-[#040a07] disabled:opacity-50"
+                className="border border-[#3cc9e8]/65 bg-[#3cc9e8]/12 px-4 py-2.5 font-mono text-xs tracking-[0.16em] text-[#ddf4f9] transition-colors hover:bg-[#3cc9e8] hover:text-[#05080a] disabled:opacity-50"
               >
                 SENTENCE FORGE (4 WRITE)
               </button>
