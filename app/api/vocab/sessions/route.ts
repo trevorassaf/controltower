@@ -16,7 +16,7 @@ import {
   getZonedDateAndHour,
   selectAdaptiveWords,
 } from "@/lib/vocab/selector";
-import type { QuizSlot } from "@/lib/vocab/types";
+import type { DrillFormat, QuizSlot } from "@/lib/vocab/types";
 
 const SLOT_LABELS: Record<QuizSlot, string> = {
   morning: "Morning Quiz",
@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json().catch(() => ({}))) as {
       slot?: QuizSlot;
+      drillFormat?: DrillFormat;
       targetWordId?: number;
       preferMode?: "hybrid" | "gemini" | "cache";
       resumeExisting?: boolean;
@@ -61,9 +62,16 @@ export async function POST(request: NextRequest) {
         ? body.slot
         : getRecommendedSlot(hour);
 
+    const drillFormat: DrillFormat =
+      body.drillFormat === "mcq" ||
+      body.drillFormat === "write" ||
+      body.drillFormat === "mixed"
+        ? body.drillFormat
+        : "mixed";
+
     const db = getVocabDb();
 
-    // If an in-progress session already exists for this slot today and no targeted word was requested, resume it
+    // If an in-progress session already exists for this slot today with the same format, resume it
     if (body.resumeExisting !== false && !body.targetWordId && slot !== "bonus") {
       const existing = db
         .prepare(
@@ -89,6 +97,7 @@ export async function POST(request: NextRequest) {
 
     const targets = selectAdaptiveWords({
       count: 4,
+      drillFormat,
       targetWordId: body.targetWordId,
       preferCachedWordIds,
       todayDate,
@@ -113,9 +122,12 @@ export async function POST(request: NextRequest) {
       .get(todayDate, slot) as { cnt: number };
 
     const seq = slotCountRow.cnt + 1;
-    const baseLabel = SLOT_LABELS[slot];
+    const baseLabel =
+      drillFormat === "write" && slot === "bonus"
+        ? "Sentence Forge"
+        : SLOT_LABELS[slot];
     const label = body.targetWordId
-      ? `Targeted Drill (${targets[0]?.word.term ?? "Custom"})`
+      ? `Targeted Drill (${targets[0]?.word.term ?? "custom"})`
       : seq > 1
         ? `${baseLabel} #${seq}`
         : `${baseLabel} #1`;
@@ -123,6 +135,7 @@ export async function POST(request: NextRequest) {
     const session = recordQuizSession({
       sessionDate: todayDate,
       slot,
+      drillFormat,
       label,
       generationSource,
       questions,

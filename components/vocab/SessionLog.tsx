@@ -146,6 +146,13 @@ export function SessionLog({
                       <span className="border border-[#3cc9e8]/22 px-1.5 py-0.5 font-mono text-[8px] tracking-[0.14em] text-[#708890]">
                         {s.generationSource.toUpperCase()}
                       </span>
+                      <span className="border border-[#3cc9e8]/22 px-1.5 py-0.5 font-mono text-[8px] tracking-[0.14em] text-[#7ea3ae]">
+                        {s.drillFormat === "mixed"
+                          ? "3 MCQ + 1 WRITE"
+                          : s.drillFormat === "write"
+                            ? "4 WRITE"
+                            : "4 MCQ"}
+                      </span>
                     </div>
 
                     <div className="flex items-center gap-2.5">
@@ -221,15 +228,30 @@ export function SessionLog({
                               }
                             >
                               {q.answered
-                                ? q.isCorrect
-                                  ? `CORRECT (${q.selectedKey})`
-                                  : q.selectedKey === "IDK"
-                                    ? `DON'T KNOW (CORRECT ${q.correctKey})`
-                                    : `MISSED (CHOSE ${q.selectedKey}, CORRECT ${q.correctKey})`
+                                ? q.questionFormat === "production"
+                                  ? q.selectedKey === "IDK"
+                                    ? "DON'T KNOW (0/100)"
+                                    : `${(q.productionFeedback?.verdict ?? (q.isCorrect ? "pass" : "miss")).toUpperCase()} (${q.productionFeedback?.score ?? 0}/100)`
+                                  : q.isCorrect
+                                    ? `CORRECT (${q.selectedKey})`
+                                    : q.selectedKey === "IDK"
+                                      ? `DON'T KNOW (CORRECT ${q.correctKey})`
+                                      : `MISSED (CHOSE ${q.selectedKey}, CORRECT ${q.correctKey})`
                                 : "UNANSWERED"}
                             </span>
                           </div>
                           <p className="mt-1.5 text-[#c7dde3]">{q.prompt}</p>
+                          {q.questionFormat === "production" && q.userResponse && (
+                            <p className="mt-1.5 border-l-2 border-[#3cc9e8]/45 pl-2.5 text-[11px] italic text-[#d5eaf0]">
+                              Your sentence: &ldquo;{q.userResponse}&rdquo;
+                            </p>
+                          )}
+                          {q.questionFormat === "production" &&
+                            q.productionFeedback?.polishedRewrite && (
+                              <p className="mt-1 text-[11px] text-[#8ff5bd]">
+                                Rewrite: &ldquo;{q.productionFeedback.polishedRewrite}&rdquo;
+                              </p>
+                            )}
                           {q.usageNote && (
                             <p className="mt-1 text-[11px] text-[#7fa0aa]">
                               {q.usageNote}

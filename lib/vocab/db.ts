@@ -10,8 +10,11 @@ import {
 } from "./seed-data";
 import type {
   AnswerKey,
+  DrillFormat,
   OptionKey,
+  ProductionFeedback,
   QuestionDimension,
+  QuestionFormat,
   QuizOption,
   QuizSessionView,
   QuizSlot,
@@ -34,7 +37,7 @@ export const DEFAULT_SHEET_ID =
 export const DEFAULT_TIMEZONE =
   process.env.VOCAB_TIMEZONE?.trim() || "America/Los_Angeles";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 declare global {
   var __controlTowerVocabDb: DatabaseSync | undefined;
@@ -69,7 +72,8 @@ export function computePriority(
   attempts: number,
   correct: number,
   incorrect: number,
-  lastResult: "Correct" | "Incorrect" | null
+  lastResult: "Correct" | "Incorrect" | null,
+  productionPassed = 0
 ): { priority: WordPriority; label: string } {
   if (attempts === 0) {
     return { priority: "untested", label: "Untested" };
@@ -86,6 +90,12 @@ export function computePriority(
       label: `High (Prior Miss - ${correct}/${attempts})`,
     };
   }
+  if (productionPassed > 0) {
+    return {
+      priority: "active",
+      label: `Active Mastered (${correct}/${attempts})`,
+    };
+  }
   if (incorrect > 0) {
     return {
       priority: "medium",
@@ -94,7 +104,7 @@ export function computePriority(
   }
   return {
     priority: "low",
-    label: `Low (Mastered - ${correct}/${attempts})`,
+    label: `Recall Mastered (${correct}/${attempts})`,
   };
 }
 
@@ -209,6 +219,60 @@ function ensureSchema(db: DatabaseSync): void {
   if (!qcCols.some((c) => c.name === "definitions_json")) {
     db.exec(
       "ALTER TABLE question_cache ADD COLUMN definitions_json TEXT NOT NULL DEFAULT '[]'"
+    );
+  }
+  if (!qcCols.some((c) => c.name === "question_format")) {
+    db.exec(
+      "ALTER TABLE question_cache ADD COLUMN question_format TEXT NOT NULL DEFAULT 'mcq'"
+    );
+  }
+
+  // Schema v4 migrations: Active Production & Two-Stage Mastery
+  const wordCols = db
+    .prepare("PRAGMA table_info(words)")
+    .all() as Array<{ name: string }>;
+  if (!wordCols.some((c) => c.name === "production_attempts")) {
+    db.exec(
+      "ALTER TABLE words ADD COLUMN production_attempts INTEGER NOT NULL DEFAULT 0"
+    );
+  }
+  if (!wordCols.some((c) => c.name === "production_passed")) {
+    db.exec(
+      "ALTER TABLE words ADD COLUMN production_passed INTEGER NOT NULL DEFAULT 0"
+    );
+  }
+  if (!wordCols.some((c) => c.name === "last_production_sentence")) {
+    db.exec("ALTER TABLE words ADD COLUMN last_production_sentence TEXT");
+  }
+  if (!wordCols.some((c) => c.name === "last_production_score")) {
+    db.exec("ALTER TABLE words ADD COLUMN last_production_score INTEGER");
+  }
+
+  const sessCols = db
+    .prepare("PRAGMA table_info(quiz_sessions)")
+    .all() as Array<{ name: string }>;
+  if (!sessCols.some((c) => c.name === "drill_format")) {
+    db.exec(
+      "ALTER TABLE quiz_sessions ADD COLUMN drill_format TEXT NOT NULL DEFAULT 'mcq'"
+    );
+  }
+
+  if (!sqCols.some((c) => c.name === "question_format")) {
+    db.exec(
+      "ALTER TABLE session_questions ADD COLUMN question_format TEXT NOT NULL DEFAULT 'mcq'"
+    );
+  }
+  if (!sqCols.some((c) => c.name === "user_response")) {
+    db.exec("ALTER TABLE session_questions ADD COLUMN user_response TEXT");
+  }
+  if (!sqCols.some((c) => c.name === "rubric_json")) {
+    db.exec(
+      "ALTER TABLE session_questions ADD COLUMN rubric_json TEXT NOT NULL DEFAULT ''"
+    );
+  }
+  if (!sqCols.some((c) => c.name === "revision_count")) {
+    db.exec(
+      "ALTER TABLE session_questions ADD COLUMN revision_count INTEGER NOT NULL DEFAULT 0"
     );
   }
 
@@ -434,6 +498,10 @@ interface WordRow {
   attempts: number;
   correct: number;
   incorrect: number;
+  production_attempts?: number;
+  production_passed?: number;
+  last_production_sentence?: string | null;
+  last_production_score?: number | null;
   last_tested_at: string | null;
   last_result: string | null;
   last_distractor: string | null;
@@ -448,11 +516,14 @@ export function mapWordRow(row: WordRow): VocabWord {
     row.last_result === "Correct" || row.last_result === "Incorrect"
       ? row.last_result
       : null;
+  const productionAttempts = row.production_attempts ?? 0;
+  const productionPassed = row.production_passed ?? 0;
   const computed = computePriority(
     row.attempts,
     row.correct,
     row.incorrect,
-    lastResult
+    lastResult,
+    productionPassed
   );
   let questionTypes: QuestionDimension[] = [];
   try {
@@ -462,7 +533,8 @@ export function mapWordRow(row: WordRow): VocabWord {
         (v): v is QuestionDimension =>
           v === "nuanced_context" ||
           v === "analogies" ||
-          v === "subtle_distractors"
+          v === "subtle_distractors" ||
+          v === "active_production"
       );
     }
   } catch {
@@ -480,6 +552,10 @@ export function mapWordRow(row: WordRow): VocabWord {
     correct: row.correct,
     incorrect: row.incorrect,
     accuracy: row.attempts > 0 ? row.correct / row.attempts : null,
+    productionAttempts,
+    productionPassed,
+    lastProductionSentence: row.last_production_sentence ?? null,
+    lastProductionScore: row.last_production_score ?? null,
     lastTestedAt: row.last_tested_at,
     lastResult,
     lastDistractor: row.last_distractor,
@@ -586,6 +662,7 @@ interface SessionRow {
   id: number;
   session_date: string;
   slot: string;
+  drill_format?: string;
   label: string;
   status: string;
   total_questions: number;
@@ -603,6 +680,7 @@ interface SessionQuestionRow {
   word_id: number;
   term: string;
   kind: string;
+  question_format?: string;
   selection_reason: string;
   dimension: string;
   prompt: string;
@@ -615,11 +693,17 @@ interface SessionQuestionRow {
   selected_key: string | null;
   is_correct: number | null;
   used_hint: number;
+  user_response?: string | null;
+  rubric_json?: string;
+  revision_count?: number;
   answered_at: string | null;
 }
 
 function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
   const answered = row.selected_key !== null;
+  const questionFormat: QuestionFormat =
+    row.question_format === "production" ? "production" : "mcq";
+
   let parsedOptions: QuizOption[] = [];
   try {
     parsedOptions = JSON.parse(row.options_json) as QuizOption[];
@@ -639,17 +723,30 @@ function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
     }
   }
 
+  let parsedProductionFeedback: ProductionFeedback | undefined = undefined;
+  if (answered && row.rubric_json) {
+    try {
+      parsedProductionFeedback = JSON.parse(row.rubric_json) as ProductionFeedback;
+    } catch {
+      parsedProductionFeedback = undefined;
+    }
+  }
+
+  const selectionReason: SelectionReason =
+    row.selection_reason === "error_bias" ||
+    row.selection_reason === "targeted" ||
+    row.selection_reason === "production_graduation"
+      ? row.selection_reason
+      : "discovery";
+
   return {
     id: row.id,
     questionIndex: row.question_index,
     wordId: row.word_id,
     term: formatTermLowercase(row.term),
     kind: row.kind === "idiom" ? "idiom" : "word",
-    selectionReason:
-      row.selection_reason === "error_bias" ||
-      row.selection_reason === "targeted"
-        ? row.selection_reason
-        : "discovery",
+    questionFormat,
+    selectionReason,
     dimension: row.dimension as QuestionDimension,
     prompt: row.prompt,
     hint: row.hint,
@@ -669,13 +766,24 @@ function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
     ),
     answered,
     selectedKey: row.selected_key as AnswerKey | null,
-    correctKey: answered ? (row.correct_key as OptionKey) : undefined,
+    correctKey:
+      answered && questionFormat === "mcq"
+        ? (row.correct_key as OptionKey)
+        : undefined,
     isCorrect: row.is_correct === null ? null : row.is_correct === 1,
     usedHint: row.used_hint === 1,
+    userResponse: row.user_response ?? null,
+    revisionCount: row.revision_count ?? 0,
+    productionFeedback: parsedProductionFeedback,
     usageNote: answered ? row.usage_note : undefined,
     definitions: answered ? parsedDefinitions : undefined,
     answeredAt: row.answered_at,
   };
+}
+
+function normalizeDrillFormat(raw: string | undefined): DrillFormat {
+  if (raw === "mixed" || raw === "write" || raw === "mcq") return raw;
+  return "mcq";
 }
 
 export function getSessionById(sessionId: number): QuizSessionView | null {
@@ -695,6 +803,7 @@ export function getSessionById(sessionId: number): QuizSessionView | null {
     id: row.id,
     sessionDate: row.session_date,
     slot: row.slot as QuizSlot,
+    drillFormat: normalizeDrillFormat(row.drill_format),
     label: row.label,
     status: row.status === "completed" ? "completed" : "in_progress",
     totalQuestions: row.total_questions,
@@ -725,6 +834,7 @@ export function listRecentSessions(limit = 50): QuizSessionView[] {
       id: row.id,
       sessionDate: row.session_date,
       slot: row.slot as QuizSlot,
+      drillFormat: normalizeDrillFormat(row.drill_format),
       label: row.label,
       status: row.status === "completed" ? "completed" : "in_progress",
       totalQuestions: row.total_questions,
@@ -850,12 +960,14 @@ export function getRecentWordIds(days = 7): Set<number> {
 export function recordQuizSession(params: {
   sessionDate: string;
   slot: QuizSlot;
+  drillFormat: DrillFormat;
   label: string;
   generationSource: "gemini" | "cache" | "hybrid";
   questions: Array<{
     wordId: number;
     term: string;
     kind: VocabKind;
+    questionFormat: QuestionFormat;
     selectionReason: SelectionReason;
     dimension: QuestionDimension;
     prompt: string;
@@ -873,12 +985,13 @@ export function recordQuizSession(params: {
     const res = db
       .prepare(
         `INSERT INTO quiz_sessions (
-          session_date, slot, label, status, total_questions, correct_count, generation_source
-        ) VALUES (?, ?, ?, 'in_progress', ?, 0, ?)`
+          session_date, slot, drill_format, label, status, total_questions, correct_count, generation_source
+        ) VALUES (?, ?, ?, ?, 'in_progress', ?, 0, ?)`
       )
       .run(
         params.sessionDate,
         params.slot,
+        params.drillFormat,
         params.label,
         params.questions.length,
         params.generationSource
@@ -887,10 +1000,10 @@ export function recordQuizSession(params: {
     const sessionId = Number(res.lastInsertRowid);
     const insertQ = db.prepare(`
       INSERT INTO session_questions (
-        session_id, question_index, word_id, term, kind, selection_reason,
+        session_id, question_index, word_id, term, kind, question_format, selection_reason,
         dimension, prompt, prompt_signature, hint, options_json, correct_key, usage_note, definitions_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     params.questions.forEach((q, idx) => {
@@ -904,6 +1017,7 @@ export function recordQuizSession(params: {
         q.wordId,
         formatTermLowercase(q.term),
         q.kind,
+        q.questionFormat,
         q.selectionReason,
         q.dimension,
         q.prompt,
@@ -1010,7 +1124,8 @@ export function submitQuestionAnswer(params: {
     nextAttempts,
     nextCorrect,
     nextIncorrect,
-    nextLastResult
+    nextLastResult,
+    wordRow.production_passed ?? 0
   );
 
   db.exec("BEGIN");
@@ -1114,6 +1229,319 @@ export function submitQuestionAnswer(params: {
          SET correct_count = ?, status = 'completed', summary_notes = ?, completed_at = ?
          WHERE id = ?`
       ).run(statsRow.correct ?? 0, parts.join("; ") + ".", nowIso, params.sessionId);
+    } else {
+      db.prepare(
+        "UPDATE quiz_sessions SET correct_count = ? WHERE id = ?"
+      ).run(statsRow.correct ?? 0, params.sessionId);
+    }
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  const session = getSessionById(params.sessionId)!;
+  const question = session.questions.find((q) => q.id === params.questionId)!;
+
+  return {
+    session,
+    question,
+    wordBefore,
+    wordAfter: nextPriority,
+  };
+}
+
+export function getRawSessionQuestion(
+  sessionId: number,
+  questionId: number
+): {
+  id: number;
+  sessionId: number;
+  wordId: number;
+  term: string;
+  kind: VocabKind;
+  questionFormat: QuestionFormat;
+  prompt: string;
+  hint: string;
+  usageNote: string;
+  selectedKey: string | null;
+  revisionCount: number;
+  rubricJson: string;
+} | null {
+  const db = getVocabDb();
+  const row = db
+    .prepare("SELECT * FROM session_questions WHERE id = ? AND session_id = ?")
+    .get(questionId, sessionId) as unknown as SessionQuestionRow | undefined;
+  if (!row) return null;
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    wordId: row.word_id,
+    term: formatTermLowercase(row.term),
+    kind: row.kind === "idiom" ? "idiom" : "word",
+    questionFormat: row.question_format === "production" ? "production" : "mcq",
+    prompt: row.prompt,
+    hint: row.hint,
+    usageNote: row.usage_note || "",
+    selectedKey: row.selected_key,
+    revisionCount: row.revision_count ?? 0,
+    rubricJson: row.rubric_json ?? "",
+  };
+}
+
+export function submitProductionAnswer(params: {
+  sessionId: number;
+  questionId: number;
+  userResponse: string;
+  feedback: ProductionFeedback;
+  forfeit: boolean;
+  usedHint: boolean;
+  isRevision: boolean;
+  todayDate: string;
+}): {
+  session: QuizSessionView;
+  question: SessionQuestionView;
+  wordBefore: WordPriority;
+  wordAfter: WordPriority;
+} {
+  const db = getVocabDb();
+
+  const qRow = db
+    .prepare("SELECT * FROM session_questions WHERE id = ? AND session_id = ?")
+    .get(params.questionId, params.sessionId) as unknown as
+    | SessionQuestionRow
+    | undefined;
+  if (!qRow) throw new Error("Question not found in session");
+
+  const wordRow = db
+    .prepare("SELECT * FROM words WHERE id = ?")
+    .get(qRow.word_id) as unknown as WordRow | undefined;
+  if (!wordRow) throw new Error("Word not found");
+
+  const wordBefore = mapWordRow(wordRow).priority;
+  const alreadyAnswered = qRow.selected_key !== null;
+
+  if (alreadyAnswered && !params.isRevision) {
+    const session = getSessionById(params.sessionId)!;
+    const question = session.questions.find((q) => q.id === params.questionId)!;
+    return { session, question, wordBefore, wordAfter: wordBefore };
+  }
+
+  if (params.isRevision) {
+    if (!alreadyAnswered || qRow.selected_key !== "BORDERLINE" || (qRow.revision_count ?? 0) >= 1) {
+      throw new Error("Revision is only available once after a borderline score.");
+    }
+  }
+
+  const isPass = !params.forfeit && params.feedback.verdict === "pass";
+  const isBorderline =
+    !params.forfeit && params.feedback.verdict === "borderline";
+  const nextSelectedKey: AnswerKey = params.forfeit
+    ? "IDK"
+    : isBorderline && !params.isRevision
+      ? "BORDERLINE"
+      : "PRODUCTION";
+  const nextRevisionCount = params.isRevision ? 1 : 0;
+  const storedFeedback: ProductionFeedback = {
+    ...params.feedback,
+    canRevise: isBorderline && nextRevisionCount === 0,
+  };
+  const nowIso = new Date().toISOString();
+
+  let testedDims: QuestionDimension[] = [];
+  try {
+    const parsed = JSON.parse(wordRow.question_types_tested);
+    if (Array.isArray(parsed)) testedDims = parsed as QuestionDimension[];
+  } catch {
+    testedDims = [];
+  }
+  if (!testedDims.includes("active_production")) {
+    testedDims.push("active_production");
+  }
+
+  let nextAttempts = wordRow.attempts;
+  let nextCorrect = wordRow.correct;
+  let nextIncorrect = wordRow.incorrect;
+  let nextProdAttempts = wordRow.production_attempts ?? 0;
+  let nextProdPassed = wordRow.production_passed ?? 0;
+  let nextProdSentence = wordRow.last_production_sentence ?? null;
+  let nextProdScore = wordRow.last_production_score ?? null;
+
+  if (params.isRevision) {
+    // First borderline attempt had incremented attempts, incorrect, production_attempts.
+    // If revision now passes, flip that single miss into a pass cleanly!
+    if (isPass) {
+      nextIncorrect = Math.max(0, nextIncorrect - 1);
+      nextCorrect += 1;
+      nextProdPassed += 1;
+      nextProdSentence = params.userResponse.trim();
+      nextProdScore = storedFeedback.score;
+    }
+  } else {
+    nextAttempts += 1;
+    nextProdAttempts += 1;
+    if (isPass) {
+      nextCorrect += 1;
+      nextProdPassed += 1;
+      nextProdSentence = params.userResponse.trim();
+      nextProdScore = storedFeedback.score;
+    } else {
+      nextIncorrect += 1;
+    }
+  }
+
+  const nextLastResult: "Correct" | "Incorrect" = isPass
+    ? "Correct"
+    : "Incorrect";
+  const nextLastDistractor = isPass
+    ? wordRow.last_distractor
+    : params.forfeit
+      ? "Don't know"
+      : isBorderline
+        ? `Production borderline (${storedFeedback.score}/100)`
+        : `Production misuse (${storedFeedback.score}/100)`;
+
+  const { priority: nextPriority } = computePriority(
+    nextAttempts,
+    nextCorrect,
+    nextIncorrect,
+    nextLastResult,
+    nextProdPassed
+  );
+
+  db.exec("BEGIN");
+  try {
+    db.prepare(
+      `UPDATE session_questions
+       SET selected_key = ?, is_correct = ?, used_hint = ?,
+           user_response = ?, rubric_json = ?, revision_count = ?, answered_at = ?
+       WHERE id = ?`
+    ).run(
+      nextSelectedKey,
+      isPass ? 1 : 0,
+      params.usedHint ? 1 : 0,
+      params.forfeit ? "" : params.userResponse.trim(),
+      JSON.stringify(storedFeedback),
+      nextRevisionCount,
+      nowIso,
+      qRow.id
+    );
+
+    db.prepare(
+      `UPDATE words
+       SET attempts = ?,
+           correct = ?,
+           incorrect = ?,
+           production_attempts = ?,
+           production_passed = ?,
+           last_production_sentence = ?,
+           last_production_score = ?,
+           last_tested_at = ?,
+           last_result = ?,
+           last_distractor = ?,
+           priority = ?,
+           question_types_tested = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(
+      nextAttempts,
+      nextCorrect,
+      nextIncorrect,
+      nextProdAttempts,
+      nextProdPassed,
+      nextProdSentence,
+      nextProdScore,
+      params.todayDate,
+      nextLastResult,
+      nextLastDistractor,
+      nextPriority,
+      JSON.stringify(testedDims),
+      wordRow.id
+    );
+
+    const statsRow = db
+      .prepare(
+        `SELECT COUNT(*) as total,
+                SUM(CASE WHEN selected_key IS NOT NULL THEN 1 ELSE 0 END) as answered,
+                SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct
+         FROM session_questions
+         WHERE session_id = ?`
+      )
+      .get(params.sessionId) as {
+      total: number;
+      answered: number;
+      correct: number;
+    };
+
+    const allAnswered = statsRow.answered >= statsRow.total;
+    if (allAnswered) {
+      const allQs = db
+        .prepare(
+          "SELECT term, question_format, is_correct, selected_key, options_json, rubric_json FROM session_questions WHERE session_id = ? ORDER BY question_index ASC"
+        )
+        .all(params.sessionId) as Array<{
+        term: string;
+        question_format: string;
+        is_correct: number;
+        selected_key: string;
+        options_json: string;
+        rubric_json: string;
+      }>;
+
+      const masteredTerms: string[] = [];
+      const missedDescriptions: string[] = [];
+      for (const item of allQs) {
+        if (item.is_correct === 1) {
+          masteredTerms.push(
+            item.question_format === "production"
+              ? `${item.term} (write)`
+              : item.term
+          );
+        } else if (item.selected_key === "IDK") {
+          missedDescriptions.push(`${item.term} (Don't know)`);
+        } else if (item.question_format === "production") {
+          let scoreLabel = "write miss";
+          try {
+            const fb = JSON.parse(item.rubric_json) as ProductionFeedback;
+            scoreLabel = `${fb.verdict} ${fb.score}/100`;
+          } catch {
+            // ignore
+          }
+          missedDescriptions.push(`${item.term} (${scoreLabel})`);
+        } else {
+          let chosenText = item.selected_key;
+          try {
+            const opts = JSON.parse(item.options_json) as QuizOption[];
+            const found = opts.find((o) => o.key === item.selected_key);
+            if (found) chosenText = found.text.slice(0, 48);
+          } catch {
+            // keep key
+          }
+          missedDescriptions.push(`${item.term} (chose "${chosenText}")`);
+        }
+      }
+
+      const parts: string[] = [];
+      if (masteredTerms.length > 0) {
+        parts.push(`Correct: ${masteredTerms.join(", ")}`);
+      }
+      if (missedDescriptions.length > 0) {
+        parts.push(`Missed: ${missedDescriptions.join(", ")}`);
+      } else {
+        parts.push("0 misses");
+      }
+
+      db.prepare(
+        `UPDATE quiz_sessions
+         SET correct_count = ?, status = 'completed', summary_notes = ?, completed_at = COALESCE(completed_at, ?)
+         WHERE id = ?`
+      ).run(
+        statsRow.correct ?? 0,
+        parts.join("; ") + ".",
+        nowIso,
+        params.sessionId
+      );
     } else {
       db.prepare(
         "UPDATE quiz_sessions SET correct_count = ? WHERE id = ?"

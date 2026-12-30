@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { SessionUser } from "@/lib/auth";
 import type {
+  DrillFormat,
   QuizSessionView,
   QuizSlot,
   VocabOverview,
@@ -48,6 +49,7 @@ export function VocabWorkspace({
   const [activeTab, setActiveTab] = useState<VocabTabId>(
     driveConnectedJustNow ? "lexicon" : "drill"
   );
+  const [drillFormat, setDrillFormat] = useState<DrillFormat>("mixed");
   const [overview, setOverview] = useState<VocabOverview>(initialOverview);
   const [session, setSession] = useState<QuizSessionView | null>(null);
   const [words, setWords] = useState<VocabWord[]>([]);
@@ -150,7 +152,11 @@ export function VocabWorkspace({
   );
 
   const handleStartQuiz = useCallback(
-    async (slot?: QuizSlot, targetWordId?: number) => {
+    async (
+      slot?: QuizSlot,
+      targetWordId?: number,
+      overrideFormat?: DrillFormat
+    ) => {
       if (isStarting) return;
       setIsStarting(true);
       setBannerError(null);
@@ -160,6 +166,7 @@ export function VocabWorkspace({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             slot: slot ?? overview.recommendedSlot,
+            drillFormat: overrideFormat ?? drillFormat,
             targetWordId,
           }),
         });
@@ -177,7 +184,7 @@ export function VocabWorkspace({
         setIsStarting(false);
       }
     },
-    [isStarting, overview.recommendedSlot, refreshOverview]
+    [drillFormat, isStarting, overview.recommendedSlot, refreshOverview]
   );
 
   const handleLoadSession = useCallback(async (sessionId: number) => {
@@ -405,6 +412,8 @@ export function VocabWorkspace({
               key={session?.id ?? "standby"}
               overview={overview}
               session={session}
+              drillFormat={drillFormat}
+              onChangeDrillFormat={setDrillFormat}
               words={words}
               isLoadingWords={isLoadingWords}
               isStarting={isStarting}
@@ -426,7 +435,9 @@ export function VocabWorkspace({
               words={words}
               isLoading={isLoadingWords}
               isStartingQuiz={isStarting}
-              onDrillWord={(wordId) => handleStartQuiz("bonus", wordId)}
+              onDrillWord={(wordId, format) =>
+                handleStartQuiz("bonus", wordId, format)
+              }
             />
           )}
 

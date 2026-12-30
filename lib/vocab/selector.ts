@@ -10,7 +10,9 @@ import {
 import {
   SLOT_SCHEDULE,
   type CadenceSlotStatus,
+  type DrillFormat,
   type QuestionDimension,
+  type QuestionFormat,
   type QuizSlot,
   type SelectionReason,
   type VocabOverview,
@@ -19,11 +21,12 @@ import {
 
 export interface SelectedWordTarget {
   word: VocabWord;
+  questionFormat: QuestionFormat;
   selectionReason: SelectionReason;
   dimension: QuestionDimension;
 }
 
-const ALL_DIMENSIONS: QuestionDimension[] = [
+const MCQ_DIMENSIONS: QuestionDimension[] = [
   "nuanced_context",
   "analogies",
   "subtle_distractors",
@@ -73,8 +76,6 @@ function daysSince(dateStr: string | null, todayDate: string): number {
 
 function pickSpreadSample<T>(pool: T[], count: number): T[] {
   if (pool.length <= count) return [...pool];
-  // Stratified random sample across early, middle, and late backlog so we
-  // honor the Anti-Repetition & broad backlog coverage rule.
   const chosen: T[] = [];
   const bucketSize = pool.length / count;
   for (let i = 0; i < count; i++) {
@@ -86,19 +87,16 @@ function pickSpreadSample<T>(pool: T[], count: number): T[] {
   return chosen;
 }
 
-function assignDimensions(
+function assignMcqDimensions(
   targets: Array<{ word: VocabWord; selectionReason: SelectionReason }>
 ): SelectedWordTarget[] {
-  // Always ensure all 3 analytical dimensions appear across a 4-question quiz,
-  // rotating the 4th dimension and preferring dimensions a word has NOT seen yet.
   const extraDimension =
-    ALL_DIMENSIONS[Math.floor(Math.random() * ALL_DIMENSIONS.length)];
+    MCQ_DIMENSIONS[Math.floor(Math.random() * MCQ_DIMENSIONS.length)];
   const requiredPool: QuestionDimension[] = [
-    ...ALL_DIMENSIONS,
+    ...MCQ_DIMENSIONS,
     extraDimension,
   ].slice(0, targets.length);
 
-  // Shuffle requiredPool
   for (let i = requiredPool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [requiredPool[i], requiredPool[j]] = [requiredPool[j], requiredPool[i]];
@@ -106,7 +104,6 @@ function assignDimensions(
 
   const remaining = [...requiredPool];
   return targets.map((t) => {
-    // Prefer an available dimension that this word hasn't been tested on yet
     const unseenIdx = remaining.findIndex(
       (dim) => !t.word.questionTypesTested.includes(dim)
     );
@@ -114,62 +111,232 @@ function assignDimensions(
     const [dimension] = remaining.splice(chosenIdx, 1);
     return {
       word: t.word,
+      questionFormat: "mcq",
       selectionReason: t.selectionReason,
       dimension: dimension ?? "nuanced_context",
     };
   });
 }
 
+function pickProductionCandidates(
+  allWords: VocabWord[],
+  excludeIds: Set<number>,
+  count: number,
+  todayDate: string
+): Array<{ word: VocabWord; selectionReason: SelectionReason }> {
+  const picked: Array<{ word: VocabWord; selectionReason: SelectionReason }> =
+    [];
+  const used = new Set<number>(excludeIds);
+
+  const pushFrom = (
+    list: VocabWord[],
+    reason: SelectionReason,
+    limit: number
+  ) => {
+    for (const w of list) {
+      if (picked.length >= limit) break;
+      if (used.has(w.id)) continue;
+      used.add(w.id);
+      picked.push({ word: w, selectionReason: reason });
+    }
+  };
+
+  // Tier 1: Recall Mastered (priority === 'low') that haven't passed Production yet!
+  const recallReady = allWords
+    .filter((w) => w.priority === "low" && w.productionPassed === 0 && !used.has(w.id))
+    .sort(
+      (a, b) =>
+        a.productionAttempts - b.productionAttempts ||
+        daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate)
+    );
+  pushFrom(recallReady, "production_graduation", count);
+
+  // Tier 2: Recovered words (priority === 'medium') ready to lock in via Production
+  if (picked.length < count) {
+    const mediumReady = allWords
+      .filter((w) => w.priority === "medium" && w.productionPassed === 0 && !used.has(w.id))
+      .sort(
+        (a, b) =>
+          (b.accuracy ?? 0) - (a.accuracy ?? 0) ||
+          daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate)
+      );
+    pushFrom(mediumReady, "production_graduation", count);
+  }
+
+  // Tier 3: Active Mastered words not tested in >= 7 days (retention check)
+  if (picked.length < count) {
+    const staleActive = allWords
+      .filter(
+        (w) =>
+          w.priority === "active" &&
+          daysSince(w.lastTestedAt, todayDate) >= 7 &&
+          !used.has(w.id)
+      )
+      .sort(
+        (a, b) =>
+          daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate)
+      );
+    pushFrom(staleActive, "production_graduation", count);
+  }
+
+  // Tier 4: Any High Priority or Active Mastered words (for 4-write drills when pool is small)
+  if (picked.length < count) {
+    const remainingTested = allWords
+      .filter((w) => w.attempts > 0 && !used.has(w.id))
+      .sort(
+        (a, b) =>
+          a.productionPassed - b.productionPassed ||
+          daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate)
+      );
+    pushFrom(remainingTested, "production_graduation", count);
+  }
+
+  // Tier 5: Broad untested discovery fallback
+  if (picked.length < count) {
+    const untested = allWords.filter((w) => !used.has(w.id));
+    for (const w of pickSpreadSample(untested, count - picked.length)) {
+      used.add(w.id);
+      picked.push({ word: w, selectionReason: "discovery" });
+    }
+  }
+
+  return picked;
+}
+
 /**
- * Adaptive 4-question selector implementing [Mind] Vocabulary Training Log:
- * - 2 questions: Spaced Error Bias (High priority active misses first, then Medium recovered)
- * - 2 questions: Broad Discovery / Stale Retention (Untested across entire backlog or >= 7d stale)
- * - Optional targetWordId: guarantees that specific word is included (for "Drill This Word")
- * - When Gemini is NOT configured, prefers words with cached curated questions for high quality
- *   while still honoring error bias first.
+ * Adaptive 4-question selector supporting Option A ("mixed": 3 MCQ + 1 Active Production),
+ * "mcq" (4 MCQ), and "write" (4 Active Production).
  */
 export function selectAdaptiveWords(options: {
   count?: number;
+  drillFormat?: DrillFormat;
   targetWordId?: number;
   preferCachedWordIds?: Set<number>;
   todayDate?: string;
 }): SelectedWordTarget[] {
   const count = options.count ?? 4;
+  const drillFormat: DrillFormat = options.drillFormat ?? "mixed";
   const todayDate = options.todayDate ?? getZonedDateAndHour().date;
   const allWords = listAllWords();
-  const selected: Array<{ word: VocabWord; selectionReason: SelectionReason }> = [];
   const chosenIds = new Set<number>();
 
-  const addWord = (word: VocabWord, reason: SelectionReason) => {
+  // --- Pure Writing Mode (4 WRITE) ---
+  if (drillFormat === "write") {
+    const writeTargets: SelectedWordTarget[] = [];
+    if (options.targetWordId) {
+      const target = allWords.find((w) => w.id === options.targetWordId);
+      if (target) {
+        chosenIds.add(target.id);
+        writeTargets.push({
+          word: target,
+          questionFormat: "production",
+          selectionReason: "targeted",
+          dimension: "active_production",
+        });
+      }
+    }
+    const candidates = pickProductionCandidates(
+      allWords,
+      chosenIds,
+      count - writeTargets.length,
+      todayDate
+    );
+    for (const c of candidates) {
+      writeTargets.push({
+        word: c.word,
+        questionFormat: "production",
+        selectionReason: c.selectionReason,
+        dimension: "active_production",
+      });
+    }
+    return writeTargets;
+  }
+
+  // --- Mixed (3 MCQ + 1 WRITE) or Pure MCQ (4 MCQ) ---
+  const productionCount = drillFormat === "mixed" ? 1 : 0;
+  const mcqCount = Math.max(0, count - productionCount);
+  const mcqSelected: Array<{ word: VocabWord; selectionReason: SelectionReason }> =
+    [];
+  let targetedProductionWord: VocabWord | null = null;
+
+  const addMcq = (word: VocabWord, reason: SelectionReason) => {
     if (chosenIds.has(word.id)) return false;
     chosenIds.add(word.id);
-    selected.push({ word, selectionReason: reason });
+    mcqSelected.push({ word, selectionReason: reason });
     return true;
   };
 
-  // 0. If user explicitly clicked "Drill This Word", include it first
+  // If user clicked "DRILL" on a specific word:
+  // - In mixed mode, if the word is already Recall Mastered (low) or Active Mastered (active),
+  //   make it the Q4 Production Capstone so they can graduate/practice active writing on it!
+  // - Otherwise put it in MCQ slot 1 so they sharpen recall first.
   if (options.targetWordId) {
     const target = allWords.find((w) => w.id === options.targetWordId);
     if (target) {
-      addWord(target, "targeted");
+      if (
+        drillFormat === "mixed" &&
+        (target.priority === "low" || target.priority === "active")
+      ) {
+        targetedProductionWord = target;
+        chosenIds.add(target.id);
+      } else {
+        addMcq(target, "targeted");
+      }
     }
   }
 
-  // 1. Spaced Error Bias slots (target: 2 of 4)
-  const errorSlotsTarget = Math.min(2, count - selected.length);
+  // Reserve Q4 Production word FIRST (in mixed mode) so it isn't consumed by MCQ
+  let productionTargets: SelectedWordTarget[] = [];
+  if (productionCount > 0) {
+    if (targetedProductionWord) {
+      productionTargets = [
+        {
+          word: targetedProductionWord,
+          questionFormat: "production",
+          selectionReason: "targeted",
+          dimension: "active_production",
+        },
+      ];
+    } else {
+      const prodPicks = pickProductionCandidates(
+        allWords,
+        chosenIds,
+        productionCount,
+        todayDate
+      );
+      for (const p of prodPicks) {
+        chosenIds.add(p.word.id);
+      }
+      productionTargets = prodPicks.map((p) => ({
+        word: p.word,
+        questionFormat: "production",
+        selectionReason: p.selectionReason,
+        dimension: "active_production",
+      }));
+    }
+  }
+
+  // 1. Spaced Error-Bias MCQ slots (up to 2)
+  const errorSlotsTarget = Math.min(2, mcqCount - mcqSelected.length);
 
   const highPriority = allWords
     .filter((w) => w.priority === "high" && !chosenIds.has(w.id))
     .sort((a, b) => {
       if (b.incorrect !== a.incorrect) return b.incorrect - a.incorrect;
-      return daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate);
+      return (
+        daysSince(b.lastTestedAt, todayDate) -
+        daysSince(a.lastTestedAt, todayDate)
+      );
     });
 
   for (const w of highPriority) {
-    if (selected.filter((s) => s.selectionReason === "error_bias").length >= errorSlotsTarget) {
+    if (
+      mcqSelected.filter((s) => s.selectionReason === "error_bias").length >=
+      errorSlotsTarget
+    ) {
       break;
     }
-    addWord(w, "error_bias");
+    addMcq(w, "error_bias");
   }
 
   const mediumPriority = allWords
@@ -178,19 +345,25 @@ export function selectAdaptiveWords(options: {
       const accA = a.accuracy ?? 1;
       const accB = b.accuracy ?? 1;
       if (accA !== accB) return accA - accB;
-      return daysSince(b.lastTestedAt, todayDate) - daysSince(a.lastTestedAt, todayDate);
+      return (
+        daysSince(b.lastTestedAt, todayDate) -
+        daysSince(a.lastTestedAt, todayDate)
+      );
     });
 
   for (const w of mediumPriority) {
-    if (selected.filter((s) => s.selectionReason === "error_bias").length >= errorSlotsTarget) {
+    if (
+      mcqSelected.filter((s) => s.selectionReason === "error_bias").length >=
+      errorSlotsTarget
+    ) {
       break;
     }
-    addWord(w, "error_bias");
+    addMcq(w, "error_bias");
   }
 
-  // 2. Discovery & Stale Retention slots (remaining slots, typically 2 of 4)
-  const remainingNeeded = count - selected.length;
-  if (remainingNeeded > 0) {
+  // 2. Discovery & Stale Retention MCQ slots
+  const remainingMcqNeeded = mcqCount - mcqSelected.length;
+  if (remainingMcqNeeded > 0) {
     const untestedAndStale = allWords.filter(
       (w) =>
         !chosenIds.has(w.id) &&
@@ -198,31 +371,30 @@ export function selectAdaptiveWords(options: {
     );
 
     let discoveryPool = untestedAndStale;
-    // If Gemini is offline/unconfigured, bias discovery toward words with unused cached questions
     if (options.preferCachedWordIds && options.preferCachedWordIds.size > 0) {
       const cachedDiscovery = untestedAndStale.filter((w) =>
         options.preferCachedWordIds!.has(w.id)
       );
-      if (cachedDiscovery.length >= remainingNeeded) {
+      if (cachedDiscovery.length >= remainingMcqNeeded) {
         discoveryPool = cachedDiscovery;
       }
     }
 
-    const picked = pickSpreadSample(discoveryPool, remainingNeeded);
-    for (const w of picked) {
-      addWord(w, "discovery");
+    for (const w of pickSpreadSample(discoveryPool, remainingMcqNeeded)) {
+      addMcq(w, "discovery");
     }
   }
 
-  // 3. Fallback if total lexicon is tiny
-  if (selected.length < count) {
+  // 3. Fallback if lexicon is tiny
+  if (mcqSelected.length < mcqCount) {
     const leftovers = allWords.filter((w) => !chosenIds.has(w.id));
-    for (const w of pickSpreadSample(leftovers, count - selected.length)) {
-      addWord(w, "discovery");
+    for (const w of pickSpreadSample(leftovers, mcqCount - mcqSelected.length)) {
+      addMcq(w, "discovery");
     }
   }
 
-  return assignDimensions(selected);
+  // Order: Q1–Q3 MCQ (covering all 3 recall dimensions), then Q4 Active Production Capstone!
+  return [...assignMcqDimensions(mcqSelected), ...productionTargets];
 }
 
 function computeStreakDays(completedDates: string[], todayDate: string): number {
@@ -230,7 +402,6 @@ function computeStreakDays(completedDates: string[], todayDate: string): number 
   let streak = 0;
   const cursor = new Date(`${todayDate}T12:00:00Z`);
 
-  // Allow streak to start from today OR yesterday (if today's first quiz isn't done yet)
   const todayStr = cursor.toISOString().slice(0, 10);
   if (!uniqueDates.has(todayStr)) {
     cursor.setUTCDate(cursor.getUTCDate() - 1);
@@ -263,7 +434,13 @@ export function buildVocabOverview(): VocabOverview {
     .filter((w) => w.priority === "high")
     .sort((a, b) => b.incorrect - a.incorrect);
   const mediumPriorityCount = words.filter((w) => w.priority === "medium").length;
-  const masteredCount = words.filter((w) => w.priority === "low").length;
+  const recallMasteredCount = words.filter((w) => w.priority === "low").length;
+  const activeMasteredCount = words.filter((w) => w.priority === "active").length;
+  const productionReadyCount = words.filter(
+    (w) =>
+      (w.priority === "low" || w.priority === "medium") &&
+      w.productionPassed === 0
+  ).length;
 
   const cacheRow = db
     .prepare("SELECT COUNT(*) as cnt FROM question_cache")
@@ -362,7 +539,10 @@ export function buildVocabOverview(): VocabOverview {
           : 0,
       highPriorityCount: highPriorityWords.length,
       mediumPriorityCount,
-      masteredCount,
+      recallMasteredCount,
+      activeMasteredCount,
+      masteredCount: recallMasteredCount + activeMasteredCount,
+      productionReadyCount,
       cachedQuestionsCount: cacheRow.cnt,
     },
     highPriorityWords,

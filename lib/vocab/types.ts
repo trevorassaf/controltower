@@ -1,19 +1,28 @@
 export type VocabKind = "word" | "idiom";
 
-export type WordPriority = "high" | "medium" | "low" | "untested";
+export type WordPriority = "high" | "medium" | "low" | "active" | "untested";
 
 export type QuizSlot = "morning" | "afternoon" | "evening" | "bonus";
+
+export type DrillFormat = "mixed" | "mcq" | "write";
+
+export type QuestionFormat = "mcq" | "production";
 
 export type QuestionDimension =
   | "nuanced_context"
   | "analogies"
-  | "subtle_distractors";
+  | "subtle_distractors"
+  | "active_production";
 
-export type SelectionReason = "error_bias" | "discovery" | "targeted";
+export type SelectionReason =
+  | "error_bias"
+  | "discovery"
+  | "production_graduation"
+  | "targeted";
 
 export type OptionKey = "A" | "B" | "C" | "D";
 
-export type AnswerKey = OptionKey | "IDK";
+export type AnswerKey = OptionKey | "IDK" | "PRODUCTION" | "BORDERLINE";
 
 export interface QuizOption {
   key: OptionKey;
@@ -35,6 +44,25 @@ export interface VocabDefinitionEntry {
   definition: string;
 }
 
+export type ProductionVerdict = "pass" | "borderline" | "miss";
+
+export interface ProductionRubricAxis {
+  name: string;
+  score: number;
+  max: number;
+  note: string;
+}
+
+export interface ProductionFeedback {
+  verdict: ProductionVerdict;
+  score: number;
+  axes: ProductionRubricAxis[];
+  feedback: string;
+  polishedRewrite: string;
+  collocations: string[];
+  canRevise: boolean;
+}
+
 export interface VocabWord {
   id: number;
   term: string;
@@ -46,6 +74,10 @@ export interface VocabWord {
   correct: number;
   incorrect: number;
   accuracy: number | null;
+  productionAttempts: number;
+  productionPassed: number;
+  lastProductionSentence: string | null;
+  lastProductionScore: number | null;
   lastTestedAt: string | null;
   lastResult: "Correct" | "Incorrect" | null;
   lastDistractor: string | null;
@@ -62,6 +94,7 @@ export interface SessionQuestionView {
   wordId: number;
   term: string;
   kind: VocabKind;
+  questionFormat: QuestionFormat;
   selectionReason: SelectionReason;
   dimension: QuestionDimension;
   prompt: string;
@@ -72,6 +105,9 @@ export interface SessionQuestionView {
   correctKey?: OptionKey;
   isCorrect: boolean | null;
   usedHint: boolean;
+  userResponse: string | null;
+  revisionCount: number;
+  productionFeedback?: ProductionFeedback;
   usageNote?: string;
   definitions?: VocabDefinitionEntry[];
   answeredAt: string | null;
@@ -81,6 +117,7 @@ export interface QuizSessionView {
   id: number;
   sessionDate: string;
   slot: QuizSlot;
+  drillFormat: DrillFormat;
   label: string;
   status: "in_progress" | "completed";
   totalQuestions: number;
@@ -122,7 +159,10 @@ export interface VocabOverview {
     overallAccuracy: number;
     highPriorityCount: number;
     mediumPriorityCount: number;
+    recallMasteredCount: number;
+    activeMasteredCount: number;
     masteredCount: number;
+    productionReadyCount: number;
     cachedQuestionsCount: number;
   };
   highPriorityWords: VocabWord[];
@@ -143,6 +183,7 @@ export const DIMENSION_LABELS: Record<QuestionDimension, string> = {
   nuanced_context: "Nuanced Context",
   analogies: "Analogies",
   subtle_distractors: "Subtle Distractor Distinctions",
+  active_production: "Active Production",
 };
 
 export const SLOT_SCHEDULE: Array<{

@@ -8,6 +8,7 @@ import {
   DIMENSION_LABELS,
   type OptionKey,
   type QuestionDimension,
+  type QuestionFormat,
   type QuizOption,
   type SelectionReason,
   type VocabDefinitionEntry,
@@ -18,6 +19,7 @@ export interface GeneratedQuestionPayload {
   wordId: number;
   term: string;
   kind: VocabKind;
+  questionFormat: QuestionFormat;
   selectionReason: SelectionReason;
   dimension: QuestionDimension;
   prompt: string;
@@ -398,6 +400,7 @@ async function generateWithGemini(
         wordId: target.word.id,
         term: target.word.term,
         kind: target.word.kind,
+        questionFormat: "mcq",
         selectionReason: target.selectionReason,
         dimension,
         prompt: q.prompt.trim(),
@@ -422,14 +425,248 @@ async function generateWithGemini(
   return results;
 }
 
+interface GeminiProductionBatchItem {
+  targetIndex: number;
+  prompt: string;
+  hint: string;
+  usageNote: string;
+  definitions: Array<{
+    term: string;
+    partOfSpeech?: string;
+    definition: string;
+  }>;
+}
+
+function buildFallbackProductionQuestion(
+  target: SelectedWordTarget
+): GeneratedQuestionPayload {
+  const term = target.word.term.toLowerCase();
+  const isIdiom = target.word.kind === "idiom";
+  const domains = [
+    "an engineering postmortem or technical memo",
+    "a journalism or public policy piece",
+    "a startup strategy or boardroom update",
+    "a historical or cultural essay",
+    "a product or design critique",
+    "a diplomacy or negotiations briefing",
+  ];
+  const domain = domains[target.word.id % domains.length];
+  const prompt = isIdiom
+    ? `Write 1–2 original sentences set in ${domain} that naturally apply ${term}, giving enough surrounding context to demonstrate its exact meaning.`
+    : `Write 1–2 original sentences set in ${domain} using "${term}" (any grammatical form), giving enough surrounding context so a reader can infer its exact meaning without ambiguity.`;
+  const hint = isIdiom
+    ? `Consider the exact situation where ${term} applies and ground it in a concrete detail rather than explaining it abstractly.`
+    : `Think carefully about "${term}"'s exact part of speech, register, and what makes it sharper than a generic everyday substitute.`;
+  const sig = computePromptSignature(term, "active_production", prompt);
+
+  return {
+    wordId: target.word.id,
+    term,
+    kind: target.word.kind,
+    questionFormat: "production",
+    selectionReason: target.selectionReason,
+    dimension: "active_production",
+    prompt,
+    promptSignature: sig,
+    hint,
+    options: [],
+    correctKey: "A",
+    usageNote: `Strong active usage of "${term}" pairs correct syntax/collocation with unmistakable contextual contrast.`,
+    definitions: [
+      {
+        term,
+        partOfSpeech: isIdiom ? "idiom" : undefined,
+        definition:
+          target.word.notes ||
+          `Target ${isIdiom ? "idiom/aphorism" : "vocabulary term"} practiced in active sentence production.`,
+      },
+    ],
+    source: "cache",
+  };
+}
+
+async function generateProductionWithGemini(
+  targets: SelectedWordTarget[],
+  recentPrompts: string[]
+): Promise<Map<number, GeneratedQuestionPayload>> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const results = new Map<number, GeneratedQuestionPayload>();
+  if (!apiKey || targets.length === 0) return results;
+
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+
+  const systemInstruction = [
+    "You are an elite lexical sparring partner crafting ZERO-SPOILER Active Production (sentence-writing) prompts.",
+    "STRICT ZERO-SPOILER RULES (CRITICAL):",
+    "1. NEVER reveal, hint at, paraphrase, or imply the meaning, definition, synonyms, antonyms, emotional tone (positive/negative), or part of speech of the target word/idiom inside 'prompt'.",
+    "2. NEVER describe a specific plot/event that gives away what the word means (e.g., BAD for 'recrudescence': 'describe an unexpected flare-up of an old disease after dormancy'; BAD for 'panegyric': 'write a speech praising a retiring executive'; BAD for 'extirpate': 'describe rooting out flaky tests rather than patching them').",
+    "3. INSTEAD, 'prompt' MUST ONLY specify a neutral writing domain or format (e.g., engineering memo, journalism column, boardroom update, product critique, diplomacy briefing, historical essay, book review) that does NOT hint at the word's textbook association (e.g., do NOT pick 'epidemiological report' for 'recrudescence' or 'church history' for 'simony'), and ask the learner to write 1–2 original sentences naturally incorporating the target term with enough surrounding context to demonstrate its exact meaning.",
+    "   - GOOD example: 'Write 1–2 sentences as part of a journalism article or policy briefing using \"recrudescence\" (any grammatical form), with enough surrounding context to make its exact meaning unmistakable.'",
+    "   - GOOD example: 'Write 1–2 sentences in an engineering memo or postmortem using \"extirpate\" (any grammatical form) so a reader can tell from context why this exact word fits.'",
+    "   - GOOD example: 'Write 1–2 sentences from a leadership or strategy memo naturally incorporating \"panegyric\", giving enough context to separate it from looser everyday words.'",
+    "4. Keep 'prompt' concise (1–2 sentences) and completely neutral: someone who does NOT know the target word must NOT be able to guess its meaning from reading 'prompt'.",
+    "5. 'hint' (hidden unless the learner clicks Hint) may give ONLY part of speech, grammatical frame/transitivity, and a subtle etymology or register clue—NEVER state the definition directly or include an example sentence.",
+    "6. 'usageNote' is a concise 1–2 sentence register/collocation takeaway revealed strictly AFTER submission.",
+    "7. 'definitions' provides crisp dictionary definitions for the target word/idiom (and any notable words in the prompt), with ALL 'term' values in lowercase.",
+    "8. Keep all vocabulary words and phrases lowercase, and NEVER repeat prompts from recentPromptsToAvoid.",
+  ].join("\n");
+
+  const responseSchema = {
+    type: "OBJECT",
+    properties: {
+      questions: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            targetIndex: { type: "INTEGER" },
+            prompt: { type: "STRING" },
+            hint: { type: "STRING" },
+            usageNote: { type: "STRING" },
+            definitions: {
+              type: "ARRAY",
+              minItems: 1,
+              items: {
+                type: "OBJECT",
+                properties: {
+                  term: { type: "STRING" },
+                  partOfSpeech: { type: "STRING" },
+                  definition: { type: "STRING" },
+                },
+                required: ["term", "definition"],
+              },
+            },
+          },
+          required: ["targetIndex", "prompt", "hint", "usageNote", "definitions"],
+        },
+      },
+    },
+    required: ["questions"],
+  };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 35_000);
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.85,
+    responseMimeType: "application/json",
+    responseSchema,
+  };
+  if (/gemini-3/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: JSON.stringify(
+                  {
+                    targets: targets.map((t, idx) => ({
+                      targetIndex: idx,
+                      term: t.word.term,
+                      kind: t.word.kind,
+                      priorMissDistractor: t.word.lastDistractor,
+                      notes: t.word.notes || undefined,
+                    })),
+                    recentPromptsToAvoid: recentPrompts.slice(0, 12),
+                  },
+                  null,
+                  2
+                ),
+              },
+            ],
+          },
+        ],
+        generationConfig,
+      }),
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.warn(
+        `[vocab/generator] Gemini production HTTP ${res.status}: ${errBody.slice(0, 200)}`
+      );
+      return results;
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const raw = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!raw) return results;
+
+    const parsed = JSON.parse(raw) as {
+      questions?: GeminiProductionBatchItem[];
+    };
+    if (!Array.isArray(parsed.questions)) return results;
+
+    for (const q of parsed.questions) {
+      const target = targets[q.targetIndex];
+      if (!target || !q.prompt?.trim() || !q.hint?.trim()) continue;
+      const sig = computePromptSignature(
+        target.word.term,
+        "active_production",
+        q.prompt
+      );
+      const definitions: VocabDefinitionEntry[] = Array.isArray(q.definitions)
+        ? q.definitions
+            .filter((d) => d?.term?.trim() && d?.definition?.trim())
+            .map((d) => ({
+              term: d.term.trim().toLowerCase(),
+              partOfSpeech: d.partOfSpeech?.trim() || undefined,
+              definition: d.definition.trim(),
+            }))
+        : [];
+
+      results.set(q.targetIndex, {
+        wordId: target.word.id,
+        term: target.word.term,
+        kind: target.word.kind,
+        questionFormat: "production",
+        selectionReason: target.selectionReason,
+        dimension: "active_production",
+        prompt: q.prompt.trim(),
+        promptSignature: sig,
+        hint: q.hint.trim(),
+        options: [],
+        correctKey: "A",
+        usageNote: (q.usageNote || "").trim(),
+        definitions,
+        source: "gemini",
+      });
+    }
+  } catch (err) {
+    console.warn(
+      "[vocab/generator] Gemini production prompt failed, using fallback:",
+      err instanceof Error ? err.message : String(err)
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  return results;
+}
+
 /**
  * Hybrid Quiz Generator:
- * 1. If GEMINI_API_KEY is present (and mode !== "cache"), generates fresh non-repeating
- *    questions via Gemini and persists them into SQLite question_cache.
- * 2. For any target without a fresh Gemini question (or when GEMINI_API_KEY is not set),
- *    serves an unused question from SQLite question_cache (respecting the 7-day anti-repetition rule).
- * 3. If a word has no cached question at all and Gemini isn't configured, falls back to another
- *    unused cached question from the pool so a drill always launches cleanly.
+ * Generates MCQ and Active Production targets in parallel via Gemini when configured,
+ * falling back cleanly to SQLite question_cache (MCQ) or deterministic scenarios (Production).
  */
 export async function generateQuestionsForTargets(
   targets: SelectedWordTarget[],
@@ -446,20 +683,40 @@ export async function generateQuestionsForTargets(
   const finalQuestions: Array<GeneratedQuestionPayload | null> = targets.map(
     () => null
   );
-  const needGeminiIndices: number[] = [];
 
-  // In "hybrid" mode with Gemini configured:
-  // - If we have a fresh unused cached question for this word+dimension AND preferMode === "cache", use cache.
-  // - Otherwise call Gemini for fresh infinite variety, falling back to cache on error!
+  const mcqIndices: number[] = [];
+  const productionIndices: number[] = [];
+  targets.forEach((t, idx) => {
+    if (t.questionFormat === "production") productionIndices.push(idx);
+    else mcqIndices.push(idx);
+  });
+
   if (hasGemini && preferMode !== "cache") {
-    targets.forEach((_, idx) => needGeminiIndices.push(idx));
-  }
+    const [mcqMap, prodMap] = await Promise.all([
+      mcqIndices.length > 0
+        ? generateWithGemini(
+            mcqIndices.map((idx) => targets[idx]),
+            recentPrompts
+          )
+        : Promise.resolve(new Map<number, GeneratedQuestionPayload>()),
+      productionIndices.length > 0
+        ? generateProductionWithGemini(
+            productionIndices.map((idx) => targets[idx]),
+            recentPrompts
+          )
+        : Promise.resolve(new Map<number, GeneratedQuestionPayload>()),
+    ]);
 
-  if (needGeminiIndices.length > 0) {
-    const subTargets = needGeminiIndices.map((idx) => targets[idx]);
-    const geminiMap = await generateWithGemini(subTargets, recentPrompts);
-    for (const [subIdx, payload] of geminiMap.entries()) {
-      const origIdx = needGeminiIndices[subIdx];
+    for (const [subIdx, payload] of mcqMap.entries()) {
+      const origIdx = mcqIndices[subIdx];
+      if (origIdx !== undefined && !recentSignatures.has(payload.promptSignature)) {
+        finalQuestions[origIdx] = payload;
+        recentSignatures.add(payload.promptSignature);
+      }
+    }
+
+    for (const [subIdx, payload] of prodMap.entries()) {
+      const origIdx = productionIndices[subIdx];
       if (origIdx !== undefined && !recentSignatures.has(payload.promptSignature)) {
         finalQuestions[origIdx] = payload;
         recentSignatures.add(payload.promptSignature);
@@ -467,12 +724,19 @@ export async function generateQuestionsForTargets(
     }
   }
 
-  // Fill any remaining slots from SQLite question_cache
+  // Fallback for any unfilled Production slots
+  for (const idx of productionIndices) {
+    if (!finalQuestions[idx]) {
+      finalQuestions[idx] = buildFallbackProductionQuestion(targets[idx]);
+    }
+  }
+
+  // Fill any remaining MCQ slots from SQLite question_cache
   const usedWordIds = new Set<number>(
     finalQuestions.filter(Boolean).map((q) => q!.wordId)
   );
 
-  for (let i = 0; i < targets.length; i++) {
+  for (const i of mcqIndices) {
     if (finalQuestions[i]) continue;
     const target = targets[i];
     const cached = findCachedQuestion(
@@ -492,6 +756,7 @@ export async function generateQuestionsForTargets(
         wordId: target.word.id,
         term: target.word.term,
         kind: target.word.kind,
+        questionFormat: "mcq",
         selectionReason: target.selectionReason,
         dimension: cached.dimension as QuestionDimension,
         prompt: cached.prompt,
@@ -506,11 +771,9 @@ export async function generateQuestionsForTargets(
     }
   }
 
-  // If any slot is STILL empty (only happens if a word without a curated question was picked while GEMINI_API_KEY is unset),
-  // pull a fresh unused cached question from the SQLite cache pool so the drill is always 4 high-craft questions.
   const db = getVocabDb();
   const cutoff7d = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  for (let i = 0; i < targets.length; i++) {
+  for (const i of mcqIndices) {
     if (finalQuestions[i]) continue;
     const fallbackRows = db
       .prepare(
@@ -542,6 +805,7 @@ export async function generateQuestionsForTargets(
         wordId: pick.word_id,
         term: pick.word_term,
         kind: pick.word_kind === "idiom" ? "idiom" : "word",
+        questionFormat: "mcq",
         selectionReason: targets[i].selectionReason,
         dimension: pick.dimension as QuestionDimension,
         prompt: pick.prompt,

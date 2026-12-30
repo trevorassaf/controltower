@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   DEFAULT_TIMEZONE,
+  getRawSessionQuestion,
   getSetting,
+  submitProductionAnswer,
   submitQuestionAnswer,
 } from "@/lib/vocab/db";
+import { gradeProductionSentence } from "@/lib/vocab/grader";
 import { buildVocabOverview, getZonedDateAndHour } from "@/lib/vocab/selector";
 import type { AnswerKey } from "@/lib/vocab/types";
 
@@ -21,6 +24,9 @@ export async function POST(
     const body = (await request.json()) as {
       questionId?: number;
       selectedKey?: AnswerKey;
+      userResponse?: string;
+      forfeit?: boolean;
+      isRevision?: boolean;
       usedHint?: boolean;
     };
 
@@ -34,6 +40,63 @@ export async function POST(
       );
     }
 
+    const rawQuestion = getRawSessionQuestion(sessionId, body.questionId);
+    if (!rawQuestion) {
+      return NextResponse.json(
+        { error: "Question not found in session" },
+        { status: 404 }
+      );
+    }
+
+    const timezone = getSetting("timezone") || DEFAULT_TIMEZONE;
+    const { date: todayDate } = getZonedDateAndHour(timezone);
+
+    // --- Active Production (Free-Response Sentence Grading) ---
+    if (rawQuestion.questionFormat === "production") {
+      const forfeit = Boolean(body.forfeit || body.selectedKey === "IDK");
+      const userResponse = (body.userResponse ?? "").trim();
+      const isRevision = Boolean(body.isRevision);
+
+      if (!forfeit && userResponse.length < 3) {
+        return NextResponse.json(
+          { error: "Please write a sentence before submitting, or click Don't know." },
+          { status: 400 }
+        );
+      }
+
+      const feedback = await gradeProductionSentence({
+        term: rawQuestion.term,
+        kind: rawQuestion.kind,
+        prompt: rawQuestion.prompt,
+        userResponse,
+        usageNote: rawQuestion.usageNote,
+        forfeit,
+        isRevision,
+      });
+
+      const result = submitProductionAnswer({
+        sessionId,
+        questionId: body.questionId,
+        userResponse,
+        feedback,
+        forfeit,
+        usedHint: Boolean(body.usedHint),
+        isRevision,
+        todayDate,
+      });
+
+      const overview = buildVocabOverview();
+
+      return NextResponse.json({
+        session: result.session,
+        question: result.question,
+        wordBefore: result.wordBefore,
+        wordAfter: result.wordAfter,
+        overview,
+      });
+    }
+
+    // --- Multiple Choice Recall ---
     if (
       body.selectedKey !== "A" &&
       body.selectedKey !== "B" &&
@@ -46,9 +109,6 @@ export async function POST(
         { status: 400 }
       );
     }
-
-    const timezone = getSetting("timezone") || DEFAULT_TIMEZONE;
-    const { date: todayDate } = getZonedDateAndHour(timezone);
 
     const result = submitQuestionAnswer({
       sessionId,
