@@ -563,7 +563,7 @@ export function DrillConsole({
                 3 recall items (error-bias + broad discovery across all{" "}
                 {overview.stats.totalWords} words &amp; idioms) followed by a Q4
                 Sentence Forge challenge that graduates recall-mastered words into{" "}
-                <span className="text-[#8ff5bd]">active mastered</span>.
+                active mastered.
               </p>
 
               <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -891,7 +891,7 @@ export function DrillConsole({
                   </div>
 
                   <div className="border border-[#3cc9e8]/20 bg-[#070b0f]/90 p-3">
-                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#39e58c]">
+                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#789198]">
                       ACTIVE MASTERED
                     </div>
                     <div className="mt-1 font-mono text-xl text-[#39e58c]">

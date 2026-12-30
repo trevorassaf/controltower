@@ -125,7 +125,7 @@ export function MasteryMatrix({
         </div>
 
         <div className="fui-zone p-3.5">
-          <div className="font-mono text-[9px] tracking-[0.18em] text-[#39e58c]">
+          <div className="font-mono text-[9px] tracking-[0.18em] text-[#5e747c]">
             ACTIVE MASTERED
           </div>
           <div className="chroma-green mt-1 font-sans text-2xl font-light">
