@@ -128,7 +128,7 @@ export function MasteryMatrix({
           <div className="font-mono text-[9px] tracking-[0.18em] text-[#5e747c]">
             ACTIVE MASTERED
           </div>
-          <div className="chroma-green mt-1 font-sans text-2xl font-light">
+          <div className="mt-1 font-sans text-2xl font-light text-[#9eb5bc]">
             {overview.stats.activeMasteredCount}
           </div>
           <div className="mt-0.5 font-mono text-[9px] text-[#789198]">

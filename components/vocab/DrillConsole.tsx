@@ -397,7 +397,7 @@ export function DrillConsole({
             <span className="text-[#3cc9e8]/30">|</span>
             <span className="text-[#789198]">
               ACTIVE MASTERED{" "}
-              <span className="chroma-green font-semibold">
+              <span className="text-[#9eb5bc] font-semibold">
                 {overview.stats.activeMasteredCount}
               </span>
             </span>
@@ -719,7 +719,7 @@ export function DrillConsole({
               </div>
               <div className="flex justify-between">
                 <span>ACTIVE MASTERED</span>
-                <span className="text-[#39e58c]">
+                <span className="text-[#9eb5bc]">
                   {overview.stats.activeMasteredCount} / {overview.stats.totalWords}
                 </span>
               </div>
@@ -894,7 +894,7 @@ export function DrillConsole({
                     <div className="font-mono text-[9px] tracking-[0.16em] text-[#789198]">
                       ACTIVE MASTERED
                     </div>
-                    <div className="mt-1 font-mono text-xl text-[#39e58c]">
+                    <div className="mt-1 font-mono text-xl text-[#9eb5bc]">
                       {overview.stats.activeMasteredCount}
                     </div>
                     <div className="font-mono text-[9px] text-[#607780]">
