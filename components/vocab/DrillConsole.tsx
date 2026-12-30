@@ -854,7 +854,7 @@ export function DrillConsole({
               <div className="flex flex-col justify-between gap-4">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <div className="border border-[#3cc9e8]/20 bg-[#070b0f]/90 p-3">
-                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#3cc9e8]">
+                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#789198]">
                       RECALL (MCQ)
                     </div>
                     <div className="mt-1 font-mono text-xl text-[#e4f6fa]">
@@ -867,7 +867,7 @@ export function DrillConsole({
                   </div>
 
                   <div className="border border-[#3cc9e8]/20 bg-[#070b0f]/90 p-3">
-                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#39e58c]">
+                    <div className="font-mono text-[9px] tracking-[0.16em] text-[#789198]">
                       PRODUCTION (WRITE)
                     </div>
                     <div className="mt-1 font-mono text-xl text-[#e4f6fa]">
