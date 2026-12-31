@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 async function AuthenticatedVocab({
   searchParams,
 }: {
-  searchParams: Promise<{ drive_connected?: string }>;
+  searchParams: Promise<{ drive_connected?: string; launch?: string }>;
 }) {
   const user = await getServerSession();
   if (!user) {
@@ -23,17 +23,22 @@ async function AuthenticatedVocab({
   }
   const params = await searchParams;
   const overview = buildVocabOverview();
+  const autoLaunchSlot =
+    params.launch === "morning" || params.launch === "evening"
+      ? params.launch
+      : undefined;
   return (
     <VocabWorkspace
       user={user}
       initialOverview={overview}
       driveConnectedJustNow={params.drive_connected === "1"}
+      autoLaunchSlot={autoLaunchSlot}
     />
   );
 }
 
 export default function VocabPage(props: {
-  searchParams: Promise<{ drive_connected?: string }>;
+  searchParams: Promise<{ drive_connected?: string; launch?: string }>;
 }) {
   return (
     <Suspense fallback={<AuthLoadingScreen />}>

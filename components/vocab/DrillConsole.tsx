@@ -35,6 +35,7 @@ interface DrillConsoleProps {
     overview: VocabOverview
   ) => void;
   onOpenMastery: () => void;
+  onOpenAddWord: (mode?: "single" | "bulk") => void;
   onEnsureWordsLoaded: () => Promise<void>;
   onQuickSyncSheet?: () => Promise<void>;
   isSyncing?: boolean;
@@ -97,6 +98,7 @@ export function DrillConsole({
   onExitSession,
   onSessionUpdated,
   onOpenMastery,
+  onOpenAddWord,
   onEnsureWordsLoaded,
   onQuickSyncSheet,
   isSyncing,
@@ -391,7 +393,7 @@ export function DrillConsole({
             <span className="text-[#789198]">
               SLOTS{" "}
               <span className="chroma-teal font-semibold">
-                {completedSlotsToday}/3
+                {completedSlotsToday}/{overview.cadence.length}
               </span>
             </span>
             <span className="text-[#3cc9e8]/30">|</span>
@@ -418,7 +420,7 @@ export function DrillConsole({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {overview.cadence.map((slot) => {
             const isActiveSession =
               session !== null && slot.sessionId === session.id;
@@ -436,7 +438,7 @@ export function DrillConsole({
                     : isCompleted
                       ? "border-[#39e58c]/55 bg-[#071a11]/90"
                       : isOverdue
-                        ? "border-[#f58a38]/70 bg-[#1c1108]/85"
+                        ? "border-[#ed6748]/65 bg-[#150e0e]/80"
                         : isDue
                           ? "border-[#3cc9e8]/55 bg-[#09151d]/85"
                           : "border-[#3cc9e8]/15 bg-[#080c10]/85"
@@ -451,7 +453,7 @@ export function DrillConsole({
                         : isInProgress
                           ? "text-[#ddf4f9] animate-fui-pulse"
                           : isOverdue
-                            ? "text-[#f58a38]"
+                            ? "text-[#ed6748]"
                             : isDue
                               ? "text-[#3cc9e8]"
                               : "text-[#556a75]"
@@ -502,7 +504,7 @@ export function DrillConsole({
                       onClick={() => void onStartQuiz(slot.slot)}
                       className={`border px-2.5 py-1 font-mono text-[9px] tracking-[0.15em] transition-colors disabled:opacity-50 ${
                         isOverdue
-                          ? "border-[#f58a38] bg-[#f58a38]/18 text-[#ffb878] hover:bg-[#f58a38] hover:text-[#080b0e]"
+                          ? "border-[#ed6748] bg-[#ed6748]/18 text-[#ff9379] hover:bg-[#ed6748] hover:text-[#05080a]"
                           : "border-[#3cc9e8]/55 text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#05080a]"
                       }`}
                     >
@@ -548,8 +550,8 @@ export function DrillConsole({
 
       {/* Main Drill Area: Standby Briefing | Session Debrief Page | Active Quiz Runner */}
       {!session ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <section className="fui-zone flex flex-col justify-between p-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_320px_320px]">
+          <section className="fui-zone flex flex-col justify-between p-6 lg:col-span-2 xl:col-span-1">
             <div>
               <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.2em] text-[#3cc9e8]">
                 <span>SPARRING PROTOCOL // RECALL + ACTIVE PRODUCTION</span>
@@ -751,6 +753,81 @@ export function DrillConsole({
                   }}
                 />
               </div>
+            </div>
+          </aside>
+
+          {/* Right Column: Recently Added Words & Phrases (same level as Error-Bias Queue) */}
+          <aside className="fui-zone flex flex-col justify-between p-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 font-mono text-[9px] tracking-[0.2em]">
+                <span className="text-[#3cc9e8]">RECENTLY ADDED</span>
+                <span className="text-[#789198]">
+                  {overview.recentlyAddedWords.length} CUSTOM
+                </span>
+              </div>
+
+              {overview.recentlyAddedWords.length === 0 ? (
+                <div className="mt-4 border border-[#3cc9e8]/18 bg-[#070b0f]/85 p-3 text-xs text-[#789198]">
+                  No custom words or phrases added yet. Add entries to queue
+                  them into your drills.
+                </div>
+              ) : (
+                <div className="mt-3 flex max-h-[360px] flex-col gap-2.5 overflow-y-auto pr-0.5">
+                  {overview.recentlyAddedWords.map((w) => {
+                    const badge = formatPriorityBadge(w.priority);
+                    return (
+                      <div
+                        key={w.id}
+                        className="border border-[#3cc9e8]/22 bg-[#070b0f]/85 p-3 transition-colors hover:border-[#3cc9e8]/50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-sans text-sm font-medium text-[#e8f6fa]">
+                            {w.term}
+                          </span>
+                          <span className="shrink-0 border border-[#3cc9e8]/22 px-1.5 py-0.5 font-mono text-[8px] tracking-[0.12em] text-[#7ea3ae]">
+                            {w.kind === "idiom" ? "PHRASE" : "WORD"}
+                          </span>
+                        </div>
+                        {w.notes && (
+                          <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#8fa7af]">
+                            {w.notes}
+                          </p>
+                        )}
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className={`border px-1.5 py-0.5 font-mono text-[8px] ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isStarting}
+                            onClick={() => void onStartQuiz("bonus", w.id)}
+                            className="border border-[#3cc9e8]/50 px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#05080a] disabled:opacity-50"
+                          >
+                            DRILL
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center gap-2 border-t border-[#3cc9e8]/15 pt-3">
+              <button
+                type="button"
+                onClick={() => onOpenAddWord("single")}
+                className="flex-1 border border-[#3cc9e8]/60 bg-[#3cc9e8]/14 px-2.5 py-1.5 font-mono text-[9px] font-semibold tracking-[0.14em] text-[#ddf4f9] transition-colors hover:bg-[#3cc9e8] hover:text-[#05080a]"
+              >
+                + ADD WORD
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAddWord("bulk")}
+                className="border border-[#3cc9e8]/30 px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] text-[#8ba5ad] transition-colors hover:border-[#3cc9e8] hover:text-[#ddf4f9]"
+              >
+                BULK
+              </button>
             </div>
           </aside>
         </div>

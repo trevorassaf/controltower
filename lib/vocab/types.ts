@@ -2,7 +2,9 @@ export type VocabKind = "word" | "idiom";
 
 export type WordPriority = "high" | "medium" | "low" | "active" | "untested";
 
-export type QuizSlot = "morning" | "afternoon" | "evening" | "bonus";
+export type ScheduledQuizSlot = "morning" | "evening";
+
+export type QuizSlot = ScheduledQuizSlot | "afternoon" | "bonus";
 
 export type DrillFormat = "mixed" | "mcq" | "write";
 
@@ -130,7 +132,7 @@ export interface QuizSessionView {
 }
 
 export interface CadenceSlotStatus {
-  slot: Exclude<QuizSlot, "bonus">;
+  slot: ScheduledQuizSlot;
   label: string;
   scheduledTime: string;
   status: "completed" | "in_progress" | "overdue" | "due" | "upcoming";
@@ -140,11 +142,21 @@ export interface CadenceSlotStatus {
   totalQuestions: number | null;
 }
 
+export interface VocabQuizNotification {
+  slot: ScheduledQuizSlot;
+  label: string;
+  scheduledTime: string;
+  status: "starting_soon" | "due" | "overdue" | "in_progress";
+  minutesUntilStart: number;
+  sessionId: number | null;
+}
+
 export interface VocabOverview {
   todayDate: string;
   timezone: string;
-  recommendedSlot: Exclude<QuizSlot, "bonus">;
+  recommendedSlot: ScheduledQuizSlot;
   cadence: CadenceSlotStatus[];
+  activeNotifications: VocabQuizNotification[];
   bonusSessionsToday: number;
   streakDays: number;
   stats: {
@@ -166,6 +178,7 @@ export interface VocabOverview {
     cachedQuestionsCount: number;
   };
   highPriorityWords: VocabWord[];
+  recentlyAddedWords: VocabWord[];
   activeSessionId: number | null;
   engine: {
     geminiConfigured: boolean;
@@ -187,13 +200,12 @@ export const DIMENSION_LABELS: Record<QuestionDimension, string> = {
 };
 
 export const SLOT_SCHEDULE: Array<{
-  slot: Exclude<QuizSlot, "bonus">;
+  slot: ScheduledQuizSlot;
   label: string;
   scheduledTime: string;
   startHour: number;
   scheduledHour: number;
 }> = [
   { slot: "morning", label: "Morning Drill", scheduledTime: "08:00", startHour: 0, scheduledHour: 8 },
-  { slot: "afternoon", label: "Afternoon Drill", scheduledTime: "13:00", startHour: 12, scheduledHour: 13 },
   { slot: "evening", label: "Evening Drill", scheduledTime: "19:00", startHour: 18, scheduledHour: 19 },
 ];

@@ -14,8 +14,10 @@ import {
   type QuestionDimension,
   type QuestionFormat,
   type QuizSlot,
+  type ScheduledQuizSlot,
   type SelectionReason,
   type VocabOverview,
+  type VocabQuizNotification,
   type VocabWord,
 } from "./types";
 
@@ -35,13 +37,14 @@ const MCQ_DIMENSIONS: QuestionDimension[] = [
 export function getZonedDateAndHour(
   timezone = DEFAULT_TIMEZONE,
   now = new Date()
-): { date: string; hour: number } {
+): { date: string; hour: number; minute: number; totalMinutes: number } {
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
+    minute: "2-digit",
     hour12: false,
   });
 
@@ -51,18 +54,18 @@ export function getZonedDateAndHour(
   const day = parts.find((p) => p.type === "day")?.value ?? "01";
   const rawHour = Number(parts.find((p) => p.type === "hour")?.value ?? "12");
   const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
 
   return {
     date: `${year}-${month}-${day}`,
     hour,
+    minute,
+    totalMinutes: hour * 60 + minute,
   };
 }
 
-export function getRecommendedSlot(
-  hour: number
-): Exclude<QuizSlot, "bonus"> {
-  if (hour < 12) return "morning";
-  if (hour < 18) return "afternoon";
+export function getRecommendedSlot(hour: number): ScheduledQuizSlot {
+  if (hour < 18) return "morning";
   return "evening";
 }
 
@@ -420,7 +423,7 @@ function computeStreakDays(completedDates: string[], todayDate: string): number 
 export function buildVocabOverview(): VocabOverview {
   const db = getVocabDb();
   const timezone = getSetting("timezone") || DEFAULT_TIMEZONE;
-  const { date: todayDate, hour } = getZonedDateAndHour(timezone);
+  const { date: todayDate, hour, totalMinutes } = getZonedDateAndHour(timezone);
   const recommendedSlot = getRecommendedSlot(hour);
 
   const words = listAllWords();
@@ -433,6 +436,10 @@ export function buildVocabOverview(): VocabOverview {
   const highPriorityWords = words
     .filter((w) => w.priority === "high")
     .sort((a, b) => b.incorrect - a.incorrect);
+  const recentlyAddedWords = words
+    .filter((w) => w.source === "manual")
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 12);
   const mediumPriorityCount = words.filter((w) => w.priority === "medium").length;
   const recallMasteredCount = words.filter((w) => w.priority === "low").length;
   const activeMasteredCount = words.filter((w) => w.priority === "active").length;
@@ -479,7 +486,8 @@ export function buildVocabOverview(): VocabOverview {
       };
     }
 
-    const isOverdue = hour >= item.scheduledHour + 2;
+    const scheduledMinutes = item.scheduledHour * 60;
+    const isOverdue = totalMinutes >= scheduledMinutes + 120;
     const isDue = hour >= item.startHour;
     return {
       slot: item.slot,
@@ -492,6 +500,38 @@ export function buildVocabOverview(): VocabOverview {
       totalQuestions: null,
     };
   });
+
+  // Active dashboard notifications for TODAY only:
+  // - Trigger 5 minutes prior to each scheduled slot (07:55, 12:55, 18:55)
+  // - Persist until the corresponding quiz for today is completed
+  // - Automatically stop once the day rolls over at midnight (00:00)
+  const activeNotifications: VocabQuizNotification[] = [];
+  for (const item of SLOT_SCHEDULE) {
+    const match = todaySessions.find((s) => s.slot === item.slot);
+    if (match?.status === "completed") continue;
+
+    const scheduledMinutes = item.scheduledHour * 60;
+    const minutesUntilStart = scheduledMinutes - totalMinutes;
+    if (minutesUntilStart > 5) continue;
+
+    const notifStatus: VocabQuizNotification["status"] =
+      match?.status === "in_progress"
+        ? "in_progress"
+        : totalMinutes >= scheduledMinutes + 120
+          ? "overdue"
+          : minutesUntilStart > 0
+            ? "starting_soon"
+            : "due";
+
+    activeNotifications.push({
+      slot: item.slot,
+      label: item.label,
+      scheduledTime: item.scheduledTime,
+      status: notifStatus,
+      minutesUntilStart,
+      sessionId: match?.id ?? null,
+    });
+  }
 
   const bonusSessionsToday = todaySessions.filter(
     (s) => s.slot === "bonus" && s.status === "completed"
@@ -520,6 +560,7 @@ export function buildVocabOverview(): VocabOverview {
     timezone,
     recommendedSlot,
     cadence,
+    activeNotifications,
     bonusSessionsToday,
     streakDays: computeStreakDays(
       completedDateRows.map((r) => r.session_date),
@@ -547,6 +588,7 @@ export function buildVocabOverview(): VocabOverview {
       cachedQuestionsCount: cacheRow.cnt,
     },
     highPriorityWords,
+    recentlyAddedWords,
     activeSessionId: activeSessionRow?.id ?? null,
     engine: {
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),

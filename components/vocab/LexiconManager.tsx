@@ -7,6 +7,7 @@ interface LexiconManagerProps {
   overview: VocabOverview;
   words: VocabWord[];
   onRefreshAll: () => Promise<void>;
+  onOpenBulkAdd?: () => void;
   onSyncDrive: (direction: "pull" | "push" | "both") => Promise<void>;
   onDisconnectDrive: () => Promise<void>;
   isSyncing: boolean;
@@ -18,6 +19,7 @@ export function LexiconManager({
   overview,
   words,
   onRefreshAll,
+  onOpenBulkAdd,
   onSyncDrive,
   onDisconnectDrive,
   isSyncing,
@@ -109,8 +111,19 @@ export function LexiconManager({
       {/* Left: Add Entry + Lexicon Browser */}
       <div className="flex flex-col gap-4">
         <section className="fui-zone p-4">
-          <div className="mb-3 font-mono text-[10px] tracking-[0.2em] text-[#3cc9e8]">
-            ADD NEW WORD OR IDIOM / APHORISM
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[10px] tracking-[0.2em] text-[#3cc9e8]">
+              ADD NEW WORD OR PHRASE / IDIOM
+            </span>
+            {onOpenBulkAdd && (
+              <button
+                type="button"
+                onClick={onOpenBulkAdd}
+                className="border border-[#3cc9e8]/45 px-2.5 py-0.5 font-mono text-[9px] tracking-[0.14em] text-[#3cc9e8] hover:bg-[#3cc9e8] hover:text-[#05080a]"
+              >
+                + BULK PASTE / AUTO-DEFINE
+              </button>
+            )}
           </div>
           <form
             onSubmit={handleAdd}

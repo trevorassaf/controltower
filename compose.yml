@@ -11,6 +11,7 @@ services:
     environment:
       - NODE_ENV=production
       - VOCAB_DB_PATH=/app/data/vocab.db
+      - GROCERY_DB_PATH=/app/data/groceries.db
     volumes:
       - vocab_data:/app/data
 

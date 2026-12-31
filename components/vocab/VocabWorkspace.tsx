@@ -8,9 +8,11 @@ import type {
   DrillFormat,
   QuizSessionView,
   QuizSlot,
+  ScheduledQuizSlot,
   VocabOverview,
   VocabWord,
 } from "@/lib/vocab/types";
+import { AddWordModal } from "./AddWordModal";
 import { DrillConsole } from "./DrillConsole";
 import { LexiconManager } from "./LexiconManager";
 import { MasteryMatrix } from "./MasteryMatrix";
@@ -22,6 +24,7 @@ interface VocabWorkspaceProps {
   user: SessionUser;
   initialOverview: VocabOverview;
   driveConnectedJustNow?: boolean;
+  autoLaunchSlot?: ScheduledQuizSlot;
 }
 
 const VOCAB_TABS: Array<{ id: VocabTabId; label: string; accent?: "red" }> = [
@@ -44,19 +47,27 @@ export function VocabWorkspace({
   user,
   initialOverview,
   driveConnectedJustNow = false,
+  autoLaunchSlot,
 }: VocabWorkspaceProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<VocabTabId>(
     driveConnectedJustNow ? "lexicon" : "drill"
   );
   const [drillFormat, setDrillFormat] = useState<DrillFormat>("mixed");
+  const [addModalOpen, setAddModalOpen] = useState<boolean>(false);
+  const [addModalMode, setAddModalMode] = useState<"single" | "bulk">("single");
   const [overview, setOverview] = useState<VocabOverview>(initialOverview);
   const [session, setSession] = useState<QuizSessionView | null>(null);
   const [words, setWords] = useState<VocabWord[]>([]);
   const [sessions, setSessions] = useState<QuizSessionView[]>([]);
   const [isLoadingWords, setIsLoadingWords] = useState<boolean>(false);
   const [isLoadingSessions, setIsLoadingSessions] = useState<boolean>(false);
-  const [isStarting, setIsStarting] = useState<boolean>(false);
+  const shouldAutoLaunch = Boolean(
+    autoLaunchSlot &&
+      initialOverview.cadence.find((c) => c.slot === autoLaunchSlot)?.status !==
+        "completed"
+  );
+  const [isStarting, setIsStarting] = useState<boolean>(shouldAutoLaunch);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(
     driveConnectedJustNow
@@ -150,6 +161,50 @@ export function VocabWorkspace({
     },
     [refreshSessions, refreshWords, sessions.length, words.length]
   );
+
+  // Auto-launch requested slot when clicking a dashboard quiz notification
+  useEffect(() => {
+    if (!autoLaunchSlot || !shouldAutoLaunch) return;
+    window.history.replaceState({}, "", "/vocab");
+    let cancelled = false;
+    fetch("/api/vocab/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slot: autoLaunchSlot,
+        drillFormat: "mixed",
+      }),
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as {
+          session?: QuizSessionView;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to launch quiz session.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!cancelled && data.session) {
+          setSession(data.session);
+          void refreshOverview();
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBannerError(
+            err instanceof Error ? err.message : "Failed to launch quiz."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsStarting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoLaunchSlot, refreshOverview, shouldAutoLaunch]);
 
   const handleStartQuiz = useCallback(
     async (
@@ -350,6 +405,17 @@ export function VocabWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 xl:justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddModalMode("single");
+                  setAddModalOpen(true);
+                }}
+                className="border border-[#3cc9e8]/70 bg-[#3cc9e8]/14 px-3 py-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#ddf4f9] transition-colors hover:bg-[#3cc9e8] hover:text-[#05080a]"
+              >
+                + ADD WORD / PHRASE
+              </button>
+
               <div className="flex items-center gap-3 font-mono text-[10px] tracking-[0.16em]">
                 <span className="text-[#566b72]">MIND // VOCAB</span>
                 <span className="chroma-teal">
@@ -407,26 +473,50 @@ export function VocabWorkspace({
 
         {/* Active Sub-View */}
         <main>
-          {activeTab === "drill" && (
-            <DrillConsole
-              key={session?.id ?? "standby"}
-              overview={overview}
-              session={session}
-              drillFormat={drillFormat}
-              onChangeDrillFormat={setDrillFormat}
-              words={words}
-              isLoadingWords={isLoadingWords}
-              isStarting={isStarting}
-              onStartQuiz={handleStartQuiz}
-              onLoadSession={handleLoadSession}
-              onAbandonSession={handleAbandonSession}
-              onExitSession={() => setSession(null)}
-              onSessionUpdated={handleSessionUpdated}
-              onOpenMastery={() => handleSelectTab("mastery")}
-              onEnsureWordsLoaded={refreshWords}
-              onQuickSyncSheet={() => handleSyncDrive("push")}
-              isSyncing={isSyncing}
-            />
+          {activeTab === "drill" && isStarting && !session ? (
+            <section className="fui-zone flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
+              <div className="flex items-center gap-2.5 font-mono text-xs tracking-[0.22em] text-[#3cc9e8]">
+                <span className="h-2.5 w-2.5 animate-fui-pulse bg-[#3cc9e8]" />
+                <span>
+                  INITIALIZING{" "}
+                  {(autoLaunchSlot ?? overview.recommendedSlot).toUpperCase()}{" "}
+                  DRILL
+                </span>
+              </div>
+              <h1 className="chroma-white font-sans text-2xl font-medium tracking-[0.08em]">
+                GENERATING 4-QUESTION SPARRING DRILL...
+              </h1>
+              <p className="max-w-md font-mono text-xs text-[#789198]">
+                Selecting error-bias + discovery targets and preparing your
+                Active Production prompt via {overview.engine.geminiModel}.
+              </p>
+            </section>
+          ) : (
+            activeTab === "drill" && (
+              <DrillConsole
+                key={session?.id ?? "standby"}
+                overview={overview}
+                session={session}
+                drillFormat={drillFormat}
+                onChangeDrillFormat={setDrillFormat}
+                words={words}
+                isLoadingWords={isLoadingWords}
+                isStarting={isStarting}
+                onStartQuiz={handleStartQuiz}
+                onLoadSession={handleLoadSession}
+                onAbandonSession={handleAbandonSession}
+                onExitSession={() => setSession(null)}
+                onSessionUpdated={handleSessionUpdated}
+                onOpenMastery={() => handleSelectTab("mastery")}
+                onOpenAddWord={(mode = "single") => {
+                  setAddModalMode(mode);
+                  setAddModalOpen(true);
+                }}
+                onEnsureWordsLoaded={refreshWords}
+                onQuickSyncSheet={() => handleSyncDrive("push")}
+                isSyncing={isSyncing}
+              />
+            )
           )}
 
           {activeTab === "mastery" && (
@@ -454,6 +544,10 @@ export function VocabWorkspace({
               overview={overview}
               words={words}
               onRefreshAll={refreshAll}
+              onOpenBulkAdd={() => {
+                setAddModalMode("bulk");
+                setAddModalOpen(true);
+              }}
               onSyncDrive={handleSyncDrive}
               onDisconnectDrive={handleDisconnectDrive}
               isSyncing={isSyncing}
@@ -463,6 +557,21 @@ export function VocabWorkspace({
           )}
         </main>
       </div>
+
+      <AddWordModal
+        key={`${addModalOpen}-${addModalMode}`}
+        isOpen={addModalOpen}
+        initialMode={addModalMode}
+        geminiConfigured={overview.engine.geminiConfigured}
+        onClose={() => setAddModalOpen(false)}
+        onWordsAdded={async (nextOverview) => {
+          setOverview(nextOverview);
+          await refreshWords();
+        }}
+        onDrillNewWord={(wordId, format) =>
+          handleStartQuiz("bonus", wordId, format)
+        }
+      />
     </div>
   );
 }

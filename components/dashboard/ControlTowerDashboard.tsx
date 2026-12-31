@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { SessionUser } from "@/lib/auth";
 import { DiagnosticsColumn } from "./DiagnosticsColumn";
+import { GroceryLauncherCard } from "./GroceryLauncherCard";
 import { LiveFeedsColumn } from "./LiveFeedsColumn";
 import { SchematicCoreColumn } from "./SchematicCoreColumn";
 import { TopCommandBar } from "./TopCommandBar";
@@ -126,8 +127,9 @@ export function ControlTowerDashboard({ user }: ControlTowerDashboardProps) {
           onSignOut={handleSignOut}
         />
 
-        {/* Daily Vocabulary Ops Launcher Strip */}
+        {/* Daily Vocabulary & Grocery Ops Launcher Strips */}
         <VocabLauncherCard />
+        <GroceryLauncherCard />
 
         {/* Main 3-Column Dark Optical FUI Grid */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)_295px] xl:grid-cols-[345px_minmax(0,1fr)_315px]">

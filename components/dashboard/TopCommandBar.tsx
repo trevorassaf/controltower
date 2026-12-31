@@ -96,6 +96,14 @@ export function TopCommandBar({
               <span className="h-1.5 w-1.5 bg-[#ed6748]" />
               <span>MIND // VOCAB</span>
             </Link>
+
+            <Link
+              href="/groceries"
+              className="flex items-center gap-1.5 border border-[#3cc9e8]/65 bg-[#3cc9e8]/12 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#ddf4f9] transition-all hover:bg-[#3cc9e8] hover:text-[#05080a]"
+            >
+              <span className="h-1.5 w-1.5 bg-[#3cc9e8]" />
+              <span>PROVISIONS // GROCERIES</span>
+            </Link>
           </nav>
         </div>
 
