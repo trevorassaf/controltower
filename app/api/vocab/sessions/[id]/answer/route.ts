@@ -3,6 +3,7 @@ import {
   DEFAULT_TIMEZONE,
   getRawSessionQuestion,
   getSetting,
+  listWordSenses,
   submitProductionAnswer,
   submitQuestionAnswer,
 } from "@/lib/vocab/db";
@@ -64,6 +65,20 @@ export async function POST(
         );
       }
 
+      const allWordSenses = listWordSenses(rawQuestion.wordId).filter(
+        (s) => s.enabled
+      );
+      const targetSense =
+        rawQuestion.senseId != null
+          ? allWordSenses.find((s) => s.id === rawQuestion.senseId) ?? null
+          : allWordSenses.length === 1
+            ? allWordSenses[0]
+            : null;
+      const siblingSenses =
+        targetSense && allWordSenses.length >= 2
+          ? allWordSenses.filter((s) => s.id !== targetSense.id)
+          : [];
+
       const feedback = await gradeProductionSentence({
         term: rawQuestion.term,
         kind: rawQuestion.kind,
@@ -72,6 +87,8 @@ export async function POST(
         usageNote: rawQuestion.usageNote,
         forfeit,
         isRevision,
+        targetSense,
+        siblingSenses,
       });
 
       const result = submitProductionAnswer({

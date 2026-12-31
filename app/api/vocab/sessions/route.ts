@@ -4,6 +4,7 @@ import {
   getSessionById,
   getSetting,
   getVocabDb,
+  getWordById,
   listRecentSessions,
   recordQuizSession,
 } from "@/lib/vocab/db";
@@ -14,8 +15,11 @@ import {
 import {
   getRecommendedSlot,
   getZonedDateAndHour,
+  pickTargetSenseForWord,
   selectAdaptiveWords,
 } from "@/lib/vocab/selector";
+import { detectSensesBatch } from "@/lib/vocab/senses";
+import { saveScannedSensesForWord } from "@/lib/vocab/db";
 import type { DrillFormat, QuizSlot } from "@/lib/vocab/types";
 
 const SLOT_LABELS: Record<QuizSlot, string> = {
@@ -48,6 +52,7 @@ export async function POST(request: NextRequest) {
       slot?: QuizSlot;
       drillFormat?: DrillFormat;
       targetWordId?: number;
+      targetSenseId?: number;
       preferMode?: "hybrid" | "gemini" | "cache";
       resumeExisting?: boolean;
     };
@@ -99,9 +104,45 @@ export async function POST(request: NextRequest) {
       count: 4,
       drillFormat,
       targetWordId: body.targetWordId,
+      targetSenseId: body.targetSenseId,
       preferCachedWordIds,
       todayDate,
     });
+
+    // On-demand fallback sense/clarity detection if any selected entry hasn't been scanned yet
+    if (hasGemini && body.preferMode !== "cache") {
+      const unscanned = targets
+        .filter((t) => !t.word.sensesScanned)
+        .map((t) => ({
+          id: t.word.id,
+          term: t.word.term,
+          kind: t.word.kind,
+          notes: t.word.notes,
+        }));
+      if (unscanned.length > 0) {
+        const detectedMap = await detectSensesBatch(unscanned);
+        for (const t of targets) {
+          const detected = detectedMap.get(t.word.id);
+          if (detected && detected.senses.length > 0) {
+            saveScannedSensesForWord(t.word.id, detected.senses, {
+              meaningClarity: detected.meaningClarity,
+              clarityReason: detected.clarityReason,
+            });
+            const refreshed = getWordById(t.word.id);
+            if (refreshed) {
+              t.word = refreshed;
+              t.targetSense = pickTargetSenseForWord(
+                refreshed,
+                t.questionFormat,
+                body.targetWordId === refreshed.id
+                  ? body.targetSenseId
+                  : undefined
+              );
+            }
+          }
+        }
+      }
+    }
 
     const { questions, generationSource } = await generateQuestionsForTargets(
       targets,

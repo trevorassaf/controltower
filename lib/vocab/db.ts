@@ -11,6 +11,7 @@ import {
 import type {
   AnswerKey,
   DrillFormat,
+  MeaningClarity,
   OptionKey,
   ProductionFeedback,
   QuestionDimension,
@@ -19,11 +20,14 @@ import type {
   QuizSessionView,
   QuizSlot,
   SelectionReason,
+  SenseRegister,
   SessionQuestionView,
+  SessionSenseSummary,
   VocabDefinitionEntry,
   VocabKind,
   VocabWord,
   WordPriority,
+  WordSense,
 } from "./types";
 
 export const DEFAULT_DRIVE_DOC_ID =
@@ -37,7 +41,7 @@ export const DEFAULT_SHEET_ID =
 export const DEFAULT_TIMEZONE =
   process.env.VOCAB_TIMEZONE?.trim() || "America/Los_Angeles";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 6;
 
 declare global {
   var __controlTowerVocabDb: DatabaseSync | undefined;
@@ -73,8 +77,56 @@ export function computePriority(
   correct: number,
   incorrect: number,
   lastResult: "Correct" | "Incorrect" | null,
-  productionPassed = 0
+  productionPassed = 0,
+  enabledSenses?: WordSense[]
 ): { priority: WordPriority; label: string } {
+  if (enabledSenses && enabledSenses.length >= 2) {
+    const totalSenses = enabledSenses.length;
+    const anyTested =
+      attempts > 0 || enabledSenses.some((s) => s.attempts > 0);
+    if (!anyTested) {
+      return { priority: "untested", label: "Untested" };
+    }
+    const hasSenseMiss = enabledSenses.some(
+      (s) => s.attempts > 0 && s.lastResult === "Incorrect"
+    );
+    if (hasSenseMiss || lastResult === "Incorrect") {
+      if (incorrect >= 2) {
+        return {
+          priority: "high",
+          label: `High (Repeat Miss - ${correct}/${attempts})`,
+        };
+      }
+      return {
+        priority: "high",
+        label: `High (Prior Miss - ${correct}/${attempts})`,
+      };
+    }
+
+    const recallCount = enabledSenses.filter((s) => s.recallMastered).length;
+    const activeCount = enabledSenses.filter((s) => s.activeMastered).length;
+
+    if (activeCount >= totalSenses) {
+      return {
+        priority: "active",
+        label: `Active Mastered (${activeCount}/${totalSenses} senses)`,
+      };
+    }
+    if (recallCount >= totalSenses) {
+      return {
+        priority: "low",
+        label:
+          activeCount > 0
+            ? `Recall Mastered (${activeCount}/${totalSenses} written)`
+            : `Recall Mastered (${recallCount}/${totalSenses} senses)`,
+      };
+    }
+    return {
+      priority: "medium",
+      label: `Partial (${recallCount}/${totalSenses} senses)`,
+    };
+  }
+
   if (attempts === 0) {
     return { priority: "untested", label: "Untested" };
   }
@@ -196,7 +248,30 @@ function ensureSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS word_senses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      word_id INTEGER NOT NULL REFERENCES words(id) ON DELETE CASCADE,
+      sense_index INTEGER NOT NULL DEFAULT 1,
+      part_of_speech TEXT NOT NULL DEFAULT '',
+      label TEXT NOT NULL DEFAULT '',
+      definition TEXT NOT NULL DEFAULT '',
+      register_tag TEXT NOT NULL DEFAULT 'primary',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      correct INTEGER NOT NULL DEFAULT 0,
+      incorrect INTEGER NOT NULL DEFAULT 0,
+      production_attempts INTEGER NOT NULL DEFAULT 0,
+      production_passed INTEGER NOT NULL DEFAULT 0,
+      last_production_sentence TEXT,
+      last_production_score INTEGER,
+      last_tested_at TEXT,
+      last_result TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_words_priority ON words(priority, last_tested_at);
+    CREATE INDEX IF NOT EXISTS idx_word_senses_word ON word_senses(word_id, sense_index);
     CREATE INDEX IF NOT EXISTS idx_sessions_date_slot ON quiz_sessions(session_date, slot);
     CREATE INDEX IF NOT EXISTS idx_session_questions_session ON session_questions(session_id, question_index);
     CREATE INDEX IF NOT EXISTS idx_session_questions_sig ON session_questions(prompt_signature);
@@ -273,6 +348,29 @@ function ensureSchema(db: DatabaseSync): void {
   if (!sqCols.some((c) => c.name === "revision_count")) {
     db.exec(
       "ALTER TABLE session_questions ADD COLUMN revision_count INTEGER NOT NULL DEFAULT 0"
+    );
+  }
+  if (!sqCols.some((c) => c.name === "sense_id")) {
+    db.exec("ALTER TABLE session_questions ADD COLUMN sense_id INTEGER");
+  }
+
+  // Schema v5 migrations: Multi-Sense Mastery (word_senses)
+  if (!wordCols.some((c) => c.name === "senses_scanned_at")) {
+    db.exec("ALTER TABLE words ADD COLUMN senses_scanned_at TEXT");
+  }
+  if (!qcCols.some((c) => c.name === "sense_id")) {
+    db.exec("ALTER TABLE question_cache ADD COLUMN sense_id INTEGER");
+  }
+
+  // Schema v6 migrations: Ambiguous / Inscrutable Phrase Clarity Flagging
+  if (!wordCols.some((c) => c.name === "meaning_clarity")) {
+    db.exec(
+      "ALTER TABLE words ADD COLUMN meaning_clarity TEXT NOT NULL DEFAULT 'clear'"
+    );
+  }
+  if (!wordCols.some((c) => c.name === "clarity_reason")) {
+    db.exec(
+      "ALTER TABLE words ADD COLUMN clarity_reason TEXT NOT NULL DEFAULT ''"
     );
   }
 
@@ -507,23 +605,397 @@ interface WordRow {
   last_distractor: string | null;
   priority: string;
   question_types_tested: string;
+  senses_scanned_at?: string | null;
+  meaning_clarity?: string | null;
+  clarity_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export function mapWordRow(row: WordRow): VocabWord {
+function normalizeMeaningClarity(raw: string | null | undefined): MeaningClarity {
+  if (raw === "ambiguous" || raw === "inscrutable") return raw;
+  return "clear";
+}
+
+interface WordSenseRow {
+  id: number;
+  word_id: number;
+  sense_index: number;
+  part_of_speech: string;
+  label: string;
+  definition: string;
+  register_tag: string;
+  enabled: number;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  production_attempts: number;
+  production_passed: number;
+  last_production_sentence: string | null;
+  last_production_score: number | null;
+  last_tested_at: string | null;
+  last_result: string | null;
+}
+
+function normalizeSenseRegister(raw: string | undefined): SenseRegister {
+  if (
+    raw === "secondary" ||
+    raw === "literary" ||
+    raw === "contrasting" ||
+    raw === "primary"
+  ) {
+    return raw;
+  }
+  return "primary";
+}
+
+export function mapWordSenseRow(row: WordSenseRow): WordSense {
+  const lastResult =
+    row.last_result === "Correct" || row.last_result === "Incorrect"
+      ? row.last_result
+      : null;
+  const recallMastered =
+    row.attempts > 0 && row.correct > 0 && lastResult === "Correct";
+  const activeMastered =
+    row.production_passed > 0 && lastResult === "Correct";
+  return {
+    id: row.id,
+    wordId: row.word_id,
+    senseIndex: row.sense_index,
+    partOfSpeech: (row.part_of_speech || "").trim().toLowerCase(),
+    label: (row.label || "").trim().toLowerCase(),
+    definition: (row.definition || "").trim(),
+    registerTag: normalizeSenseRegister(row.register_tag),
+    enabled: row.enabled !== 0,
+    attempts: row.attempts,
+    correct: row.correct,
+    incorrect: row.incorrect,
+    productionAttempts: row.production_attempts,
+    productionPassed: row.production_passed,
+    lastProductionSentence: row.last_production_sentence ?? null,
+    lastProductionScore: row.last_production_score ?? null,
+    lastTestedAt: row.last_tested_at ?? null,
+    lastResult,
+    recallMastered,
+    activeMastered,
+  };
+}
+
+export function listWordSenses(wordId: number): WordSense[] {
+  const db = getVocabDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM word_senses WHERE word_id = ? ORDER BY sense_index ASC, id ASC"
+    )
+    .all(wordId) as unknown as WordSenseRow[];
+  return rows.map(mapWordSenseRow);
+}
+
+export function getWordSenseById(senseId: number): WordSense | null {
+  const db = getVocabDb();
+  const row = db
+    .prepare("SELECT * FROM word_senses WHERE id = ?")
+    .get(senseId) as unknown as WordSenseRow | undefined;
+  return row ? mapWordSenseRow(row) : null;
+}
+
+export function listAllSensesGrouped(): Map<number, WordSense[]> {
+  const db = getVocabDb();
+  const rows = db
+    .prepare(
+      "SELECT * FROM word_senses ORDER BY word_id ASC, sense_index ASC, id ASC"
+    )
+    .all() as unknown as WordSenseRow[];
+  const map = new Map<number, WordSense[]>();
+  for (const r of rows) {
+    const mapped = mapWordSenseRow(r);
+    const arr = map.get(mapped.wordId);
+    if (arr) arr.push(mapped);
+    else map.set(mapped.wordId, [mapped]);
+  }
+  return map;
+}
+
+export function recomputeWordPriority(wordId: number): WordPriority {
+  const db = getVocabDb();
+  const row = db
+    .prepare("SELECT * FROM words WHERE id = ?")
+    .get(wordId) as unknown as WordRow | undefined;
+  if (!row) return "untested";
+  const senses = listWordSenses(wordId);
+  const enabledSenses = senses.filter((s) => s.enabled);
+  const lastResult =
+    row.last_result === "Correct" || row.last_result === "Incorrect"
+      ? row.last_result
+      : null;
+  const computed = computePriority(
+    row.attempts,
+    row.correct,
+    row.incorrect,
+    lastResult,
+    row.production_passed ?? 0,
+    enabledSenses
+  );
+  db.prepare(
+    "UPDATE words SET priority = ?, updated_at = datetime('now') WHERE id = ?"
+  ).run(computed.priority, wordId);
+  return computed.priority;
+}
+
+export function setWordMeaningClarity(
+  wordId: number,
+  clarity: MeaningClarity,
+  reason = ""
+): VocabWord | null {
+  const db = getVocabDb();
+  const normalized = normalizeMeaningClarity(clarity);
+  const cleanedReason = normalized === "clear" ? "" : reason.trim();
+  const res = db
+    .prepare(
+      `UPDATE words
+       SET meaning_clarity = ?, clarity_reason = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    )
+    .run(normalized, cleanedReason, wordId);
+  if (Number(res.changes) === 0) return null;
+  return getWordById(wordId);
+}
+
+export function saveScannedSensesForWord(
+  wordId: number,
+  senses: Array<{
+    partOfSpeech: string;
+    label: string;
+    definition: string;
+    registerTag?: SenseRegister;
+    enabled?: boolean;
+  }>,
+  options?: {
+    replaceExisting?: boolean;
+    meaningClarity?: MeaningClarity;
+    clarityReason?: string;
+  }
+): WordSense[] {
+  const db = getVocabDb();
+  const wordRow = db
+    .prepare("SELECT * FROM words WHERE id = ?")
+    .get(wordId) as unknown as WordRow | undefined;
+  if (!wordRow) return [];
+
+  const cleaned = senses
+    .filter((s) => s.definition.trim().length > 0)
+    .slice(0, 4)
+    .map((s, idx) => ({
+      senseIndex: idx + 1,
+      partOfSpeech: (s.partOfSpeech || "").trim().toLowerCase(),
+      label: (s.label || "").trim().toLowerCase(),
+      definition: s.definition.trim(),
+      registerTag: normalizeSenseRegister(
+        s.registerTag ?? (idx === 0 ? "primary" : "secondary")
+      ),
+      enabled: s.enabled === false ? 0 : 1,
+    }));
+
+  const existing = db
+    .prepare("SELECT id FROM word_senses WHERE word_id = ?")
+    .all(wordId) as Array<{ id: number }>;
+
+  db.exec("BEGIN");
+  try {
+    if (options?.replaceExisting && existing.length > 0) {
+      db.prepare("DELETE FROM word_senses WHERE word_id = ?").run(wordId);
+    }
+
+    if (
+      (options?.replaceExisting || existing.length === 0) &&
+      cleaned.length > 0
+    ) {
+      const insertStmt = db.prepare(`
+        INSERT INTO word_senses (
+          word_id, sense_index, part_of_speech, label, definition, register_tag, enabled,
+          attempts, correct, incorrect, production_attempts, production_passed,
+          last_production_sentence, last_production_score, last_tested_at, last_result
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      cleaned.forEach((s, idx) => {
+        // Carry existing historical word-level progress onto Sense 1 so prior progress is preserved
+        // while newly discovered sibling senses (Sense 2+) start untested!
+        const carryStats = idx === 0 && wordRow.attempts > 0;
+        insertStmt.run(
+          wordId,
+          s.senseIndex,
+          s.partOfSpeech,
+          s.label,
+          s.definition,
+          s.registerTag,
+          s.enabled,
+          carryStats ? wordRow.attempts : 0,
+          carryStats ? wordRow.correct : 0,
+          carryStats ? wordRow.incorrect : 0,
+          carryStats ? wordRow.production_attempts ?? 0 : 0,
+          carryStats ? wordRow.production_passed ?? 0 : 0,
+          carryStats ? wordRow.last_production_sentence ?? null : null,
+          carryStats ? wordRow.last_production_score ?? null : null,
+          carryStats ? wordRow.last_tested_at : null,
+          carryStats ? wordRow.last_result : null
+        );
+      });
+    }
+
+    if (options?.meaningClarity !== undefined) {
+      const clarity = normalizeMeaningClarity(options.meaningClarity);
+      const reason = clarity === "clear" ? "" : (options.clarityReason ?? "").trim();
+      db.prepare(
+        "UPDATE words SET senses_scanned_at = datetime('now'), meaning_clarity = ?, clarity_reason = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(clarity, reason, wordId);
+    } else {
+      db.prepare(
+        "UPDATE words SET senses_scanned_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
+      ).run(wordId);
+    }
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+
+  recomputeWordPriority(wordId);
+  return listWordSenses(wordId);
+}
+
+export function addWordSense(
+  wordId: number,
+  params: {
+    partOfSpeech?: string;
+    label: string;
+    definition: string;
+    registerTag?: SenseRegister;
+  }
+): WordSense {
+  const db = getVocabDb();
+  const maxRow = db
+    .prepare(
+      "SELECT COALESCE(MAX(sense_index), 0) as max_idx FROM word_senses WHERE word_id = ?"
+    )
+    .get(wordId) as { max_idx: number };
+  const nextIdx = (maxRow?.max_idx ?? 0) + 1;
+
+  const res = db
+    .prepare(
+      `INSERT INTO word_senses (
+        word_id, sense_index, part_of_speech, label, definition, register_tag, enabled
+      ) VALUES (?, ?, ?, ?, ?, ?, 1)`
+    )
+    .run(
+      wordId,
+      nextIdx,
+      (params.partOfSpeech ?? "").trim().toLowerCase(),
+      params.label.trim().toLowerCase(),
+      params.definition.trim(),
+      normalizeSenseRegister(
+        params.registerTag ?? (nextIdx === 1 ? "primary" : "secondary")
+      )
+    );
+
+  db.prepare(
+    "UPDATE words SET senses_scanned_at = COALESCE(senses_scanned_at, datetime('now')), meaning_clarity = 'clear', clarity_reason = '', updated_at = datetime('now') WHERE id = ?"
+  ).run(wordId);
+
+  recomputeWordPriority(wordId);
+  return getWordSenseById(Number(res.lastInsertRowid))!;
+}
+
+export function updateWordSense(
+  senseId: number,
+  updates: {
+    partOfSpeech?: string;
+    label?: string;
+    definition?: string;
+    registerTag?: SenseRegister;
+    enabled?: boolean;
+  }
+): WordSense | null {
+  const db = getVocabDb();
+  const current = db
+    .prepare("SELECT * FROM word_senses WHERE id = ?")
+    .get(senseId) as unknown as WordSenseRow | undefined;
+  if (!current) return null;
+
+  const nextPos =
+    updates.partOfSpeech !== undefined
+      ? updates.partOfSpeech.trim().toLowerCase()
+      : current.part_of_speech;
+  const nextLabel =
+    updates.label !== undefined
+      ? updates.label.trim().toLowerCase()
+      : current.label;
+  const nextDef =
+    updates.definition !== undefined
+      ? updates.definition.trim()
+      : current.definition;
+  const nextReg =
+    updates.registerTag !== undefined
+      ? normalizeSenseRegister(updates.registerTag)
+      : normalizeSenseRegister(current.register_tag);
+  const nextEnabled =
+    updates.enabled !== undefined ? (updates.enabled ? 1 : 0) : current.enabled;
+
+  db.prepare(
+    `UPDATE word_senses
+     SET part_of_speech = ?, label = ?, definition = ?, register_tag = ?, enabled = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(nextPos, nextLabel, nextDef, nextReg, nextEnabled, senseId);
+
+  // If the user explicitly edited the meaning definition, clear any ambiguity flag
+  if (updates.definition !== undefined && updates.definition.trim().length > 0) {
+    db.prepare(
+      "UPDATE words SET meaning_clarity = 'clear', clarity_reason = '', updated_at = datetime('now') WHERE id = ?"
+    ).run(current.word_id);
+  }
+
+  recomputeWordPriority(current.word_id);
+  return getWordSenseById(senseId);
+}
+
+export function deleteWordSense(senseId: number): boolean {
+  const db = getVocabDb();
+  const current = db
+    .prepare("SELECT word_id FROM word_senses WHERE id = ?")
+    .get(senseId) as { word_id: number } | undefined;
+  if (!current) return false;
+
+  db.prepare("DELETE FROM word_senses WHERE id = ?").run(senseId);
+
+  // Re-index remaining senses cleanly
+  const remaining = db
+    .prepare(
+      "SELECT id FROM word_senses WHERE word_id = ? ORDER BY sense_index ASC, id ASC"
+    )
+    .all(current.word_id) as Array<{ id: number }>;
+  const upd = db.prepare("UPDATE word_senses SET sense_index = ? WHERE id = ?");
+  remaining.forEach((r, idx) => upd.run(idx + 1, r.id));
+
+  recomputeWordPriority(current.word_id);
+  return true;
+}
+
+export function mapWordRow(row: WordRow, senses: WordSense[] = []): VocabWord {
   const lastResult =
     row.last_result === "Correct" || row.last_result === "Incorrect"
       ? row.last_result
       : null;
   const productionAttempts = row.production_attempts ?? 0;
   const productionPassed = row.production_passed ?? 0;
+  const enabledSenses = senses.filter((s) => s.enabled);
   const computed = computePriority(
     row.attempts,
     row.correct,
     row.incorrect,
     lastResult,
-    productionPassed
+    productionPassed,
+    enabledSenses
   );
   let questionTypes: QuestionDimension[] = [];
   try {
@@ -562,6 +1034,15 @@ export function mapWordRow(row: WordRow): VocabWord {
     priority: computed.priority,
     priorityLabel: computed.label,
     questionTypesTested: questionTypes,
+    senses,
+    enabledSenseCount: enabledSenses.length,
+    recallMasteredSenseCount: enabledSenses.filter((s) => s.recallMastered)
+      .length,
+    activeMasteredSenseCount: enabledSenses.filter((s) => s.activeMastered)
+      .length,
+    sensesScanned: Boolean(row.senses_scanned_at),
+    meaningClarity: normalizeMeaningClarity(row.meaning_clarity),
+    clarityReason: (row.clarity_reason || "").trim(),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -572,7 +1053,8 @@ export function listAllWords(): VocabWord[] {
   const rows = db
     .prepare("SELECT * FROM words ORDER BY id ASC")
     .all() as unknown as WordRow[];
-  return rows.map(mapWordRow);
+  const sensesByWord = listAllSensesGrouped();
+  return rows.map((row) => mapWordRow(row, sensesByWord.get(row.id) ?? []));
 }
 
 export function getWordById(id: number): VocabWord | null {
@@ -580,7 +1062,7 @@ export function getWordById(id: number): VocabWord | null {
   const row = db
     .prepare("SELECT * FROM words WHERE id = ?")
     .get(id) as unknown as WordRow | undefined;
-  return row ? mapWordRow(row) : null;
+  return row ? mapWordRow(row, listWordSenses(row.id)) : null;
 }
 
 export function createWord(params: {
@@ -624,7 +1106,13 @@ export function createWord(params: {
 
 export function updateWord(
   id: number,
-  updates: { term?: string; kind?: VocabKind; notes?: string }
+  updates: {
+    term?: string;
+    kind?: VocabKind;
+    notes?: string;
+    meaningClarity?: MeaningClarity;
+    clarityReason?: string;
+  }
 ): VocabWord | null {
   const db = getVocabDb();
   const current = db
@@ -643,11 +1131,28 @@ export function updateWord(
   const nextKind = updates.kind ?? (current.kind === "idiom" ? "idiom" : "word");
   const nextNotes = updates.notes !== undefined ? updates.notes.trim() : current.notes;
 
+  // Adding or updating a substantive note resolves an ambiguity flag unless explicitly overridden
+  let nextClarity = normalizeMeaningClarity(current.meaning_clarity);
+  let nextReason = (current.clarity_reason || "").trim();
+  if (updates.meaningClarity !== undefined) {
+    nextClarity = normalizeMeaningClarity(updates.meaningClarity);
+    nextReason =
+      nextClarity === "clear" ? "" : (updates.clarityReason ?? nextReason).trim();
+  } else if (
+    updates.notes !== undefined &&
+    nextNotes.length > 0 &&
+    nextNotes !== current.notes
+  ) {
+    nextClarity = "clear";
+    nextReason = "";
+  }
+
   db.prepare(
     `UPDATE words
-     SET term = ?, normalized_term = ?, kind = ?, notes = ?, updated_at = datetime('now')
+     SET term = ?, normalized_term = ?, kind = ?, notes = ?,
+         meaning_clarity = ?, clarity_reason = ?, updated_at = datetime('now')
      WHERE id = ?`
-  ).run(nextTerm, nextNorm, nextKind, nextNotes, id);
+  ).run(nextTerm, nextNorm, nextKind, nextNotes, nextClarity, nextReason, id);
 
   return getWordById(id);
 }
@@ -678,6 +1183,7 @@ interface SessionQuestionRow {
   session_id: number;
   question_index: number;
   word_id: number;
+  sense_id?: number | null;
   term: string;
   kind: string;
   question_format?: string;
@@ -699,7 +1205,10 @@ interface SessionQuestionRow {
   answered_at: string | null;
 }
 
-function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
+function mapSessionQuestionRow(
+  row: SessionQuestionRow,
+  wordSenses: WordSense[] = []
+): SessionQuestionView {
   const answered = row.selected_key !== null;
   const questionFormat: QuestionFormat =
     row.question_format === "production" ? "production" : "mcq";
@@ -734,10 +1243,39 @@ function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
 
   const selectionReason: SelectionReason =
     row.selection_reason === "error_bias" ||
+    row.selection_reason === "sense_coverage" ||
     row.selection_reason === "targeted" ||
     row.selection_reason === "production_graduation"
       ? row.selection_reason
       : "discovery";
+
+  const enabledSenses = wordSenses.filter((s) => s.enabled);
+  const targetSense =
+    row.sense_id != null
+      ? wordSenses.find((s) => s.id === row.sense_id) ?? null
+      : null;
+  const senseTotal = enabledSenses.length > 0 ? enabledSenses.length : null;
+  const senseIndex = targetSense
+    ? Math.max(
+        1,
+        enabledSenses.findIndex((s) => s.id === targetSense.id) + 1
+      ) || targetSense.senseIndex
+    : null;
+
+  const allSenses: SessionSenseSummary[] | undefined =
+    answered && enabledSenses.length >= 2
+      ? enabledSenses.map((s, idx) => ({
+          id: s.id,
+          senseIndex: idx + 1,
+          partOfSpeech: s.partOfSpeech,
+          label: s.label,
+          definition: s.definition,
+          registerTag: s.registerTag,
+          recallMastered: s.recallMastered,
+          activeMastered: s.activeMastered,
+          isTarget: targetSense !== null && s.id === targetSense.id,
+        }))
+      : undefined;
 
   return {
     id: row.id,
@@ -748,9 +1286,17 @@ function mapSessionQuestionRow(row: SessionQuestionRow): SessionQuestionView {
     questionFormat,
     selectionReason,
     dimension: row.dimension as QuestionDimension,
+    senseId: targetSense?.id ?? row.sense_id ?? null,
+    senseIndex,
+    senseTotal,
+    sensePartOfSpeech: targetSense?.partOfSpeech || null,
+    senseLabel: answered && targetSense ? targetSense.label : undefined,
+    senseDefinition:
+      answered && targetSense ? targetSense.definition : undefined,
+    allSenses,
     prompt: row.prompt,
     hint: row.hint,
-    // Sparring Partner Rule: hide correctness, explanations & definitions until answered!
+    // Sparring Partner Rule: hide correctness, explanations, sense definitions & Sense Map until answered!
     options: parsedOptions.map((opt) =>
       answered
         ? {
@@ -799,6 +1345,8 @@ export function getSessionById(sessionId: number): QuizSessionView | null {
     )
     .all(sessionId) as unknown as SessionQuestionRow[];
 
+  const sensesByWord = listAllSensesGrouped();
+
   return {
     id: row.id,
     sessionDate: row.session_date,
@@ -812,7 +1360,9 @@ export function getSessionById(sessionId: number): QuizSessionView | null {
     summaryNotes: row.summary_notes || "",
     createdAt: row.created_at,
     completedAt: row.completed_at,
-    questions: qRows.map(mapSessionQuestionRow),
+    questions: qRows.map((qr) =>
+      mapSessionQuestionRow(qr, sensesByWord.get(qr.word_id) ?? [])
+    ),
   };
 }
 
@@ -827,6 +1377,7 @@ export function listRecentSessions(limit = 50): QuizSessionView[] {
   const qStmt = db.prepare(
     "SELECT * FROM session_questions WHERE session_id = ? ORDER BY question_index ASC"
   );
+  const sensesByWord = listAllSensesGrouped();
 
   return rows.map((row) => {
     const qRows = qStmt.all(row.id) as unknown as SessionQuestionRow[];
@@ -843,7 +1394,9 @@ export function listRecentSessions(limit = 50): QuizSessionView[] {
       summaryNotes: row.summary_notes || "",
       createdAt: row.created_at,
       completedAt: row.completed_at,
-      questions: qRows.map(mapSessionQuestionRow),
+      questions: qRows.map((qr) =>
+        mapSessionQuestionRow(qr, sensesByWord.get(qr.word_id) ?? [])
+      ),
     };
   });
 }
@@ -965,6 +1518,7 @@ export function recordQuizSession(params: {
   generationSource: "gemini" | "cache" | "hybrid";
   questions: Array<{
     wordId: number;
+    senseId?: number | null;
     term: string;
     kind: VocabKind;
     questionFormat: QuestionFormat;
@@ -1000,10 +1554,10 @@ export function recordQuizSession(params: {
     const sessionId = Number(res.lastInsertRowid);
     const insertQ = db.prepare(`
       INSERT INTO session_questions (
-        session_id, question_index, word_id, term, kind, question_format, selection_reason,
+        session_id, question_index, word_id, sense_id, term, kind, question_format, selection_reason,
         dimension, prompt, prompt_signature, hint, options_json, correct_key, usage_note, definitions_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     params.questions.forEach((q, idx) => {
@@ -1015,6 +1569,7 @@ export function recordQuizSession(params: {
         sessionId,
         idx,
         q.wordId,
+        q.senseId ?? null,
         formatTermLowercase(q.term),
         q.kind,
         q.questionFormat,
@@ -1072,7 +1627,8 @@ export function submitQuestionAnswer(params: {
     throw new Error("Word not found");
   }
 
-  const wordBefore = mapWordRow(wordRow).priority;
+  const existingSenses = listWordSenses(wordRow.id);
+  const wordBefore = mapWordRow(wordRow, existingSenses).priority;
 
   // Idempotent if already answered
   if (qRow.selected_key !== null) {
@@ -1120,12 +1676,39 @@ export function submitQuestionAnswer(params: {
     : isForfeit
       ? "Don't know"
       : chosenOption!.text.slice(0, 80);
+
+  // Resolve target sense to update (explicit sense_id, or sole enabled sense if monosemous)
+  const enabledExistingSenses = existingSenses.filter((s) => s.enabled);
+  const targetSenseId =
+    qRow.sense_id ??
+    (enabledExistingSenses.length === 1 ? enabledExistingSenses[0].id : null);
+
+  const projectedEnabledSenses = enabledExistingSenses.map((s) => {
+    if (targetSenseId !== null && s.id === targetSenseId) {
+      const sAttempts = s.attempts + 1;
+      const sCorrect = s.correct + (isCorrect ? 1 : 0);
+      const sIncorrect = s.incorrect + (isCorrect ? 0 : 1);
+      return {
+        ...s,
+        attempts: sAttempts,
+        correct: sCorrect,
+        incorrect: sIncorrect,
+        lastTestedAt: params.todayDate,
+        lastResult: nextLastResult,
+        recallMastered: sAttempts > 0 && sCorrect > 0 && nextLastResult === "Correct",
+        activeMastered: s.productionPassed > 0 && nextLastResult === "Correct",
+      };
+    }
+    return s;
+  });
+
   const { priority: nextPriority } = computePriority(
     nextAttempts,
     nextCorrect,
     nextIncorrect,
     nextLastResult,
-    wordRow.production_passed ?? 0
+    wordRow.production_passed ?? 0,
+    projectedEnabledSenses
   );
 
   db.exec("BEGIN");
@@ -1141,6 +1724,25 @@ export function submitQuestionAnswer(params: {
       nowIso,
       qRow.id
     );
+
+    if (targetSenseId !== null) {
+      db.prepare(
+        `UPDATE word_senses
+         SET attempts = attempts + 1,
+             correct = correct + ?,
+             incorrect = incorrect + ?,
+             last_tested_at = ?,
+             last_result = ?,
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(
+        isCorrect ? 1 : 0,
+        isCorrect ? 0 : 1,
+        params.todayDate,
+        nextLastResult,
+        targetSenseId
+      );
+    }
 
     db.prepare(
       `UPDATE words
@@ -1259,6 +1861,7 @@ export function getRawSessionQuestion(
   id: number;
   sessionId: number;
   wordId: number;
+  senseId: number | null;
   term: string;
   kind: VocabKind;
   questionFormat: QuestionFormat;
@@ -1278,6 +1881,7 @@ export function getRawSessionQuestion(
     id: row.id,
     sessionId: row.session_id,
     wordId: row.word_id,
+    senseId: row.sense_id ?? null,
     term: formatTermLowercase(row.term),
     kind: row.kind === "idiom" ? "idiom" : "word",
     questionFormat: row.question_format === "production" ? "production" : "mcq",
@@ -1319,7 +1923,8 @@ export function submitProductionAnswer(params: {
     .get(qRow.word_id) as unknown as WordRow | undefined;
   if (!wordRow) throw new Error("Word not found");
 
-  const wordBefore = mapWordRow(wordRow).priority;
+  const existingSenses = listWordSenses(wordRow.id);
+  const wordBefore = mapWordRow(wordRow, existingSenses).priority;
   const alreadyAnswered = qRow.selected_key !== null;
 
   if (alreadyAnswered && !params.isRevision) {
@@ -1402,12 +2007,87 @@ export function submitProductionAnswer(params: {
         ? `Production borderline (${storedFeedback.score}/100)`
         : `Production misuse (${storedFeedback.score}/100)`;
 
+  const enabledExistingSenses = existingSenses.filter((s) => s.enabled);
+  const targetSenseId =
+    qRow.sense_id ??
+    (enabledExistingSenses.length === 1 ? enabledExistingSenses[0].id : null);
+
+  let targetSenseNext: {
+    attempts: number;
+    correct: number;
+    incorrect: number;
+    productionAttempts: number;
+    productionPassed: number;
+    lastProductionSentence: string | null;
+    lastProductionScore: number | null;
+  } | null = null;
+
+  const projectedEnabledSenses = enabledExistingSenses.map((s) => {
+    if (targetSenseId !== null && s.id === targetSenseId) {
+      let sAttempts = s.attempts;
+      let sCorrect = s.correct;
+      let sIncorrect = s.incorrect;
+      let sProdAttempts = s.productionAttempts;
+      let sProdPassed = s.productionPassed;
+      let sProdSentence = s.lastProductionSentence;
+      let sProdScore = s.lastProductionScore;
+
+      if (params.isRevision) {
+        if (isPass) {
+          sIncorrect = Math.max(0, sIncorrect - 1);
+          sCorrect += 1;
+          sProdPassed += 1;
+          sProdSentence = params.userResponse.trim();
+          sProdScore = storedFeedback.score;
+        }
+      } else {
+        sAttempts += 1;
+        sProdAttempts += 1;
+        if (isPass) {
+          sCorrect += 1;
+          sProdPassed += 1;
+          sProdSentence = params.userResponse.trim();
+          sProdScore = storedFeedback.score;
+        } else {
+          sIncorrect += 1;
+        }
+      }
+
+      targetSenseNext = {
+        attempts: sAttempts,
+        correct: sCorrect,
+        incorrect: sIncorrect,
+        productionAttempts: sProdAttempts,
+        productionPassed: sProdPassed,
+        lastProductionSentence: sProdSentence,
+        lastProductionScore: sProdScore,
+      };
+
+      return {
+        ...s,
+        attempts: sAttempts,
+        correct: sCorrect,
+        incorrect: sIncorrect,
+        productionAttempts: sProdAttempts,
+        productionPassed: sProdPassed,
+        lastProductionSentence: sProdSentence,
+        lastProductionScore: sProdScore,
+        lastTestedAt: params.todayDate,
+        lastResult: nextLastResult,
+        recallMastered: sAttempts > 0 && sCorrect > 0 && nextLastResult === "Correct",
+        activeMastered: sProdPassed > 0 && nextLastResult === "Correct",
+      };
+    }
+    return s;
+  });
+
   const { priority: nextPriority } = computePriority(
     nextAttempts,
     nextCorrect,
     nextIncorrect,
     nextLastResult,
-    nextProdPassed
+    nextProdPassed,
+    projectedEnabledSenses
   );
 
   db.exec("BEGIN");
@@ -1427,6 +2107,43 @@ export function submitProductionAnswer(params: {
       nowIso,
       qRow.id
     );
+
+    if (targetSenseId !== null && targetSenseNext !== null) {
+      const sn = targetSenseNext as {
+        attempts: number;
+        correct: number;
+        incorrect: number;
+        productionAttempts: number;
+        productionPassed: number;
+        lastProductionSentence: string | null;
+        lastProductionScore: number | null;
+      };
+      db.prepare(
+        `UPDATE word_senses
+         SET attempts = ?,
+             correct = ?,
+             incorrect = ?,
+             production_attempts = ?,
+             production_passed = ?,
+             last_production_sentence = ?,
+             last_production_score = ?,
+             last_tested_at = ?,
+             last_result = ?,
+             updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(
+        sn.attempts,
+        sn.correct,
+        sn.incorrect,
+        sn.productionAttempts,
+        sn.productionPassed,
+        sn.lastProductionSentence,
+        sn.lastProductionScore,
+        params.todayDate,
+        nextLastResult,
+        targetSenseId
+      );
+    }
 
     db.prepare(
       `UPDATE words

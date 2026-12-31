@@ -19,13 +19,74 @@ import {
   type VocabOverview,
   type VocabQuizNotification,
   type VocabWord,
+  type WordSense,
 } from "./types";
 
 export interface SelectedWordTarget {
   word: VocabWord;
+  targetSense?: WordSense;
   questionFormat: QuestionFormat;
   selectionReason: SelectionReason;
   dimension: QuestionDimension;
+}
+
+export function pickTargetSenseForWord(
+  word: VocabWord,
+  format: QuestionFormat,
+  explicitSenseId?: number
+): WordSense | undefined {
+  const enabled = word.senses.filter((s) => s.enabled);
+  if (enabled.length === 0) return undefined;
+
+  if (explicitSenseId !== undefined) {
+    const match = enabled.find((s) => s.id === explicitSenseId);
+    if (match) return match;
+  }
+
+  if (enabled.length === 1) return enabled[0];
+
+  if (format === "production") {
+    const gradReady = enabled
+      .filter((s) => s.recallMastered && !s.activeMastered)
+      .sort(
+        (a, b) =>
+          a.productionAttempts - b.productionAttempts ||
+          a.senseIndex - b.senseIndex
+      );
+    if (gradReady.length > 0) return gradReady[0];
+
+    const unmastered = enabled
+      .filter((s) => !s.activeMastered)
+      .sort(
+        (a, b) =>
+          a.productionAttempts - b.productionAttempts ||
+          a.senseIndex - b.senseIndex
+      );
+    if (unmastered.length > 0) return unmastered[0];
+
+    return [...enabled].sort((a, b) =>
+      (a.lastTestedAt ?? "").localeCompare(b.lastTestedAt ?? "")
+    )[0];
+  }
+
+  const missed = enabled
+    .filter((s) => s.attempts > 0 && s.lastResult === "Incorrect")
+    .sort((a, b) => b.incorrect - a.incorrect || a.senseIndex - b.senseIndex);
+  if (missed.length > 0) return missed[0];
+
+  const untested = enabled
+    .filter((s) => s.attempts === 0)
+    .sort((a, b) => a.senseIndex - b.senseIndex);
+  if (untested.length > 0) return untested[0];
+
+  const notRecall = enabled
+    .filter((s) => !s.recallMastered)
+    .sort((a, b) => a.attempts - b.attempts || a.senseIndex - b.senseIndex);
+  if (notRecall.length > 0) return notRecall[0];
+
+  return [...enabled].sort((a, b) =>
+    (a.lastTestedAt ?? "").localeCompare(b.lastTestedAt ?? "")
+  )[0];
 }
 
 const MCQ_DIMENSIONS: QuestionDimension[] = [
@@ -91,7 +152,11 @@ function pickSpreadSample<T>(pool: T[], count: number): T[] {
 }
 
 function assignMcqDimensions(
-  targets: Array<{ word: VocabWord; selectionReason: SelectionReason }>
+  targets: Array<{
+    word: VocabWord;
+    selectionReason: SelectionReason;
+    targetSense?: WordSense;
+  }>
 ): SelectedWordTarget[] {
   const extraDimension =
     MCQ_DIMENSIONS[Math.floor(Math.random() * MCQ_DIMENSIONS.length)];
@@ -114,6 +179,7 @@ function assignMcqDimensions(
     const [dimension] = remaining.splice(chosenIdx, 1);
     return {
       word: t.word,
+      targetSense: t.targetSense ?? pickTargetSenseForWord(t.word, "mcq"),
       questionFormat: "mcq",
       selectionReason: t.selectionReason,
       dimension: dimension ?? "nuanced_context",
@@ -121,14 +187,29 @@ function assignMcqDimensions(
   });
 }
 
+function hasSenseReadyForProduction(w: VocabWord): boolean {
+  const enabled = w.senses.filter((s) => s.enabled);
+  if (enabled.length >= 2) {
+    return enabled.some((s) => s.recallMastered && !s.activeMastered);
+  }
+  return w.priority === "low" && w.productionPassed === 0;
+}
+
 function pickProductionCandidates(
   allWords: VocabWord[],
   excludeIds: Set<number>,
   count: number,
   todayDate: string
-): Array<{ word: VocabWord; selectionReason: SelectionReason }> {
-  const picked: Array<{ word: VocabWord; selectionReason: SelectionReason }> =
-    [];
+): Array<{
+  word: VocabWord;
+  selectionReason: SelectionReason;
+  targetSense?: WordSense;
+}> {
+  const picked: Array<{
+    word: VocabWord;
+    selectionReason: SelectionReason;
+    targetSense?: WordSense;
+  }> = [];
   const used = new Set<number>(excludeIds);
 
   const pushFrom = (
@@ -140,13 +221,17 @@ function pickProductionCandidates(
       if (picked.length >= limit) break;
       if (used.has(w.id)) continue;
       used.add(w.id);
-      picked.push({ word: w, selectionReason: reason });
+      picked.push({
+        word: w,
+        selectionReason: reason,
+        targetSense: pickTargetSenseForWord(w, "production"),
+      });
     }
   };
 
-  // Tier 1: Recall Mastered (priority === 'low') that haven't passed Production yet!
+  // Tier 1: Any word with a Recall-Mastered sense ready to graduate to Active Production!
   const recallReady = allWords
-    .filter((w) => w.priority === "low" && w.productionPassed === 0 && !used.has(w.id))
+    .filter((w) => hasSenseReadyForProduction(w) && !used.has(w.id))
     .sort(
       (a, b) =>
         a.productionAttempts - b.productionAttempts ||
@@ -154,10 +239,16 @@ function pickProductionCandidates(
     );
   pushFrom(recallReady, "production_graduation", count);
 
-  // Tier 2: Recovered words (priority === 'medium') ready to lock in via Production
+  // Tier 2: Recovered / Partial-sense words ready to lock in via Production
   if (picked.length < count) {
     const mediumReady = allWords
-      .filter((w) => w.priority === "medium" && w.productionPassed === 0 && !used.has(w.id))
+      .filter(
+        (w) =>
+          w.priority === "medium" &&
+          (w.productionPassed === 0 ||
+            w.activeMasteredSenseCount < w.enabledSenseCount) &&
+          !used.has(w.id)
+      )
       .sort(
         (a, b) =>
           (b.accuracy ?? 0) - (a.accuracy ?? 0) ||
@@ -199,7 +290,11 @@ function pickProductionCandidates(
     const untested = allWords.filter((w) => !used.has(w.id));
     for (const w of pickSpreadSample(untested, count - picked.length)) {
       used.add(w.id);
-      picked.push({ word: w, selectionReason: "discovery" });
+      picked.push({
+        word: w,
+        selectionReason: "discovery",
+        targetSense: pickTargetSenseForWord(w, "production"),
+      });
     }
   }
 
@@ -208,12 +303,13 @@ function pickProductionCandidates(
 
 /**
  * Adaptive 4-question selector supporting Option A ("mixed": 3 MCQ + 1 Active Production),
- * "mcq" (4 MCQ), and "write" (4 Active Production).
+ * "mcq" (4 MCQ), and "write" (4 Active Production), with full multi-sense coverage.
  */
 export function selectAdaptiveWords(options: {
   count?: number;
   drillFormat?: DrillFormat;
   targetWordId?: number;
+  targetSenseId?: number;
   preferCachedWordIds?: Set<number>;
   todayDate?: string;
 }): SelectedWordTarget[] {
@@ -232,6 +328,11 @@ export function selectAdaptiveWords(options: {
         chosenIds.add(target.id);
         writeTargets.push({
           word: target,
+          targetSense: pickTargetSenseForWord(
+            target,
+            "production",
+            options.targetSenseId
+          ),
           questionFormat: "production",
           selectionReason: "targeted",
           dimension: "active_production",
@@ -247,6 +348,7 @@ export function selectAdaptiveWords(options: {
     for (const c of candidates) {
       writeTargets.push({
         word: c.word,
+        targetSense: c.targetSense,
         questionFormat: "production",
         selectionReason: c.selectionReason,
         dimension: "active_production",
@@ -258,32 +360,54 @@ export function selectAdaptiveWords(options: {
   // --- Mixed (3 MCQ + 1 WRITE) or Pure MCQ (4 MCQ) ---
   const productionCount = drillFormat === "mixed" ? 1 : 0;
   const mcqCount = Math.max(0, count - productionCount);
-  const mcqSelected: Array<{ word: VocabWord; selectionReason: SelectionReason }> =
-    [];
+  const mcqSelected: Array<{
+    word: VocabWord;
+    selectionReason: SelectionReason;
+    targetSense?: WordSense;
+  }> = [];
   let targetedProductionWord: VocabWord | null = null;
+  let targetedProductionSense: WordSense | undefined = undefined;
 
-  const addMcq = (word: VocabWord, reason: SelectionReason) => {
+  const addMcq = (
+    word: VocabWord,
+    reason: SelectionReason,
+    explicitSenseId?: number
+  ) => {
     if (chosenIds.has(word.id)) return false;
     chosenIds.add(word.id);
-    mcqSelected.push({ word, selectionReason: reason });
+    mcqSelected.push({
+      word,
+      selectionReason: reason,
+      targetSense: pickTargetSenseForWord(word, "mcq", explicitSenseId),
+    });
     return true;
   };
 
-  // If user clicked "DRILL" on a specific word:
-  // - In mixed mode, if the word is already Recall Mastered (low) or Active Mastered (active),
-  //   make it the Q4 Production Capstone so they can graduate/practice active writing on it!
-  // - Otherwise put it in MCQ slot 1 so they sharpen recall first.
   if (options.targetWordId) {
     const target = allWords.find((w) => w.id === options.targetWordId);
     if (target) {
-      if (
+      const explicitSense =
+        options.targetSenseId !== undefined
+          ? target.senses.find(
+              (s) => s.id === options.targetSenseId && s.enabled
+            )
+          : undefined;
+      const sendToProduction =
         drillFormat === "mixed" &&
-        (target.priority === "low" || target.priority === "active")
-      ) {
+        (explicitSense
+          ? explicitSense.recallMastered
+          : target.priority === "low" || target.priority === "active");
+
+      if (sendToProduction) {
         targetedProductionWord = target;
+        targetedProductionSense = pickTargetSenseForWord(
+          target,
+          "production",
+          options.targetSenseId
+        );
         chosenIds.add(target.id);
       } else {
-        addMcq(target, "targeted");
+        addMcq(target, "targeted", options.targetSenseId);
       }
     }
   }
@@ -295,6 +419,7 @@ export function selectAdaptiveWords(options: {
       productionTargets = [
         {
           word: targetedProductionWord,
+          targetSense: targetedProductionSense,
           questionFormat: "production",
           selectionReason: "targeted",
           dimension: "active_production",
@@ -312,6 +437,7 @@ export function selectAdaptiveWords(options: {
       }
       productionTargets = prodPicks.map((p) => ({
         word: p.word,
+        targetSense: p.targetSense,
         questionFormat: "production",
         selectionReason: p.selectionReason,
         dimension: "active_production",
@@ -342,6 +468,26 @@ export function selectAdaptiveWords(options: {
     addMcq(w, "error_bias");
   }
 
+  // 1b. Multi-Sense Coverage lane (up to 1 slot): polysemous words with remaining untested/unmastered sibling senses
+  if (mcqSelected.length < mcqCount) {
+    const partialPolysemous = allWords
+      .filter(
+        (w) =>
+          !chosenIds.has(w.id) &&
+          w.enabledSenseCount >= 2 &&
+          w.attempts > 0 &&
+          w.recallMasteredSenseCount < w.enabledSenseCount
+      )
+      .sort(
+        (a, b) =>
+          daysSince(b.lastTestedAt, todayDate) -
+          daysSince(a.lastTestedAt, todayDate)
+      );
+    if (partialPolysemous.length > 0) {
+      addMcq(partialPolysemous[0], "sense_coverage");
+    }
+  }
+
   const mediumPriority = allWords
     .filter((w) => w.priority === "medium" && !chosenIds.has(w.id))
     .sort((a, b) => {
@@ -356,12 +502,21 @@ export function selectAdaptiveWords(options: {
 
   for (const w of mediumPriority) {
     if (
-      mcqSelected.filter((s) => s.selectionReason === "error_bias").length >=
-      errorSlotsTarget
+      mcqSelected.filter(
+        (s) =>
+          s.selectionReason === "error_bias" ||
+          s.selectionReason === "sense_coverage"
+      ).length >= errorSlotsTarget
     ) {
       break;
     }
-    addMcq(w, "error_bias");
+    addMcq(
+      w,
+      w.enabledSenseCount >= 2 &&
+        w.recallMasteredSenseCount < w.enabledSenseCount
+        ? "sense_coverage"
+        : "error_bias"
+    );
   }
 
   // 2. Discovery & Stale Retention MCQ slots
@@ -445,9 +600,31 @@ export function buildVocabOverview(): VocabOverview {
   const activeMasteredCount = words.filter((w) => w.priority === "active").length;
   const productionReadyCount = words.filter(
     (w) =>
-      (w.priority === "low" || w.priority === "medium") &&
-      w.productionPassed === 0
+      hasSenseReadyForProduction(w) ||
+      (w.priority === "medium" &&
+        (w.productionPassed === 0 ||
+          w.activeMasteredSenseCount < w.enabledSenseCount))
   ).length;
+  const polysemousWordsCount = words.filter(
+    (w) => w.enabledSenseCount >= 2
+  ).length;
+  const totalSensesCount = words.reduce(
+    (acc, w) => acc + w.enabledSenseCount,
+    0
+  );
+  const sensesMasteredCount = words.reduce(
+    (acc, w) => acc + w.activeMasteredSenseCount,
+    0
+  );
+  const unscannedWordsCount = words.filter((w) => !w.sensesScanned).length;
+  const ambiguousPhrases = words
+    .filter((w) => w.meaningClarity !== "clear")
+    .sort((a, b) => {
+      if (a.meaningClarity !== b.meaningClarity) {
+        return a.meaningClarity === "inscrutable" ? -1 : 1;
+      }
+      return b.id - a.id;
+    });
 
   const cacheRow = db
     .prepare("SELECT COUNT(*) as cnt FROM question_cache")
@@ -586,9 +763,15 @@ export function buildVocabOverview(): VocabOverview {
       masteredCount: recallMasteredCount + activeMasteredCount,
       productionReadyCount,
       cachedQuestionsCount: cacheRow.cnt,
+      polysemousWordsCount,
+      totalSensesCount,
+      sensesMasteredCount,
+      unscannedWordsCount,
+      ambiguousPhrasesCount: ambiguousPhrases.length,
     },
     highPriorityWords,
     recentlyAddedWords,
+    ambiguousPhrases,
     activeSessionId: activeSessionRow?.id ?? null,
     engine: {
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),

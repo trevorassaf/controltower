@@ -1,7 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createWord, formatTermLowercase, listAllWords } from "@/lib/vocab/db";
+import {
+  createWord,
+  formatTermLowercase,
+  getWordById,
+  listAllWords,
+  saveScannedSensesForWord,
+} from "@/lib/vocab/db";
 import { buildVocabOverview } from "@/lib/vocab/selector";
-import type { VocabKind, VocabWord, WordPriority } from "@/lib/vocab/types";
+import { detectSensesBatch } from "@/lib/vocab/senses";
+import type {
+  MeaningClarity,
+  SenseRegister,
+  VocabKind,
+  VocabWord,
+  WordPriority,
+} from "@/lib/vocab/types";
 
 function inferKind(term: string, explicit?: VocabKind): VocabKind {
   if (explicit === "idiom" || explicit === "word") return explicit;
@@ -57,6 +70,15 @@ export async function POST(request: NextRequest) {
       term?: string;
       kind?: VocabKind;
       notes?: string;
+      meaningClarity?: MeaningClarity;
+      clarityReason?: string;
+      senses?: Array<{
+        partOfSpeech: string;
+        label: string;
+        definition: string;
+        registerTag?: SenseRegister;
+        enabled?: boolean;
+      }>;
       bulkText?: string;
       entries?: Array<{ term: string; kind?: VocabKind; notes?: string }>;
     };
@@ -112,16 +134,46 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Auto-detect distinct senses & phrase meaning clarity for newly added entries (up to 40 per batch)
+      if (
+        added.length > 0 &&
+        added.length <= 40 &&
+        process.env.GEMINI_API_KEY?.trim()
+      ) {
+        const batchSize = 20;
+        for (let i = 0; i < added.length; i += batchSize) {
+          const chunk = added.slice(i, i + batchSize);
+          const detectedMap = await detectSensesBatch(
+            chunk.map((w) => ({
+              id: w.id,
+              term: w.term,
+              kind: w.kind,
+              notes: w.notes,
+            }))
+          );
+          for (const w of chunk) {
+            const detected = detectedMap.get(w.id);
+            if (detected && detected.senses.length > 0) {
+              saveScannedSensesForWord(w.id, detected.senses, {
+                meaningClarity: detected.meaningClarity,
+                clarityReason: detected.clarityReason,
+              });
+            }
+          }
+        }
+      }
+
+      const refreshedAdded = added.map((w) => getWordById(w.id) ?? w);
       const overview = buildVocabOverview();
       return NextResponse.json(
         {
-          added,
+          added: refreshedAdded,
           duplicates,
-          addedCount: added.length,
+          addedCount: refreshedAdded.length,
           duplicateCount: duplicates.length,
           overview,
         },
-        { status: added.length > 0 ? 201 : 200 }
+        { status: refreshedAdded.length > 0 ? 201 : 200 }
       );
     }
 
@@ -138,10 +190,31 @@ export async function POST(request: NextRequest) {
       source: "manual",
     });
 
+    if (created) {
+      if (Array.isArray(body.senses) && body.senses.length > 0) {
+        saveScannedSensesForWord(word.id, body.senses, {
+          meaningClarity: body.meaningClarity,
+          clarityReason: body.clarityReason,
+        });
+      } else if (process.env.GEMINI_API_KEY?.trim()) {
+        const detectedMap = await detectSensesBatch([
+          { id: word.id, term: word.term, kind: word.kind, notes: word.notes },
+        ]);
+        const detected = detectedMap.get(word.id);
+        if (detected && detected.senses.length > 0) {
+          saveScannedSensesForWord(word.id, detected.senses, {
+            meaningClarity: detected.meaningClarity,
+            clarityReason: detected.clarityReason,
+          });
+        }
+      }
+    }
+
+    const hydratedWord = getWordById(word.id) ?? word;
     const overview = buildVocabOverview();
 
     return NextResponse.json(
-      { word, created, overview },
+      { word: hydratedWord, created, overview },
       { status: created ? 201 : 200 }
     );
   } catch (err) {

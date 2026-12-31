@@ -17,6 +17,7 @@ import {
 
 export interface GeneratedQuestionPayload {
   wordId: number;
+  senseId?: number | null;
   term: string;
   kind: VocabKind;
   questionFormat: QuestionFormat;
@@ -35,6 +36,7 @@ export interface GeneratedQuestionPayload {
 interface CacheRow {
   id: number;
   word_id: number;
+  sense_id?: number | null;
   dimension: string;
   prompt: string;
   prompt_signature: string;
@@ -64,34 +66,58 @@ export function getUnusedCachedWordIds(days = 7): Set<number> {
 function findCachedQuestion(
   wordId: number,
   preferredDimension: QuestionDimension,
-  recentSignatures: Set<string>
+  recentSignatures: Set<string>,
+  senseId?: number | null,
+  requireExactSense = false
 ): CacheRow | null {
   const db = getVocabDb();
   const cutoff = new Date(Date.now() - 7 * 86_400_000).toISOString();
 
   // First try exact dimension + fresh (>7d or never served) and NEVER in recentSignatures
-  const freshExact = db
-    .prepare(
-      `SELECT * FROM question_cache
-       WHERE word_id = ? AND dimension = ?
-         AND (last_served_at IS NULL OR last_served_at < ?)
-       ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
-    )
-    .all(wordId, preferredDimension, cutoff) as unknown as CacheRow[];
+  const freshExact = (
+    requireExactSense && senseId != null
+      ? db
+          .prepare(
+            `SELECT * FROM question_cache
+             WHERE word_id = ? AND sense_id = ? AND dimension = ?
+               AND (last_served_at IS NULL OR last_served_at < ?)
+             ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
+          )
+          .all(wordId, senseId, preferredDimension, cutoff)
+      : db
+          .prepare(
+            `SELECT * FROM question_cache
+             WHERE word_id = ? AND dimension = ?
+               AND (last_served_at IS NULL OR last_served_at < ?)
+             ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
+          )
+          .all(wordId, preferredDimension, cutoff)
+  ) as unknown as CacheRow[];
 
   for (const row of freshExact) {
     if (!recentSignatures.has(row.prompt_signature)) return row;
   }
 
-  // Next try any dimension for this word that is fresh (>7d or never served) and NEVER in recentSignatures
-  const freshAny = db
-    .prepare(
-      `SELECT * FROM question_cache
-       WHERE word_id = ?
-         AND (last_served_at IS NULL OR last_served_at < ?)
-       ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
-    )
-    .all(wordId, cutoff) as unknown as CacheRow[];
+  // Next try any dimension for this word (+ exact sense if polysemous) that is fresh
+  const freshAny = (
+    requireExactSense && senseId != null
+      ? db
+          .prepare(
+            `SELECT * FROM question_cache
+             WHERE word_id = ? AND sense_id = ?
+               AND (last_served_at IS NULL OR last_served_at < ?)
+             ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
+          )
+          .all(wordId, senseId, cutoff)
+      : db
+          .prepare(
+            `SELECT * FROM question_cache
+             WHERE word_id = ?
+               AND (last_served_at IS NULL OR last_served_at < ?)
+             ORDER BY last_served_at IS NOT NULL ASC, last_served_at ASC, id ASC`
+          )
+          .all(wordId, cutoff)
+  ) as unknown as CacheRow[];
 
   for (const row of freshAny) {
     if (!recentSignatures.has(row.prompt_signature)) return row;
@@ -110,6 +136,7 @@ function markCacheServed(cacheId: number): void {
 
 function saveToQuestionCache(item: {
   wordId: number;
+  senseId?: number | null;
   dimension: QuestionDimension;
   prompt: string;
   promptSignature: string;
@@ -122,11 +149,12 @@ function saveToQuestionCache(item: {
   const db = getVocabDb();
   db.prepare(
     `INSERT OR IGNORE INTO question_cache (
-      word_id, dimension, prompt, prompt_signature, hint,
+      word_id, sense_id, dimension, prompt, prompt_signature, hint,
       options_json, correct_key, usage_note, definitions_json, generator, last_served_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'gemini', ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gemini', ?)`
   ).run(
     item.wordId,
+    item.senseId ?? null,
     item.dimension,
     item.prompt,
     item.promptSignature,
@@ -202,17 +230,38 @@ async function generateWithGemini(
     model
   )}:generateContent`;
 
-  const targetSpecs = targets.map((t, idx) => ({
-    targetIndex: idx,
-    term: t.word.term,
-    kind: t.word.kind,
-    dimension: t.dimension,
-    dimensionLabel: DIMENSION_LABELS[t.dimension],
-    priorMissDistractor: t.word.lastDistractor,
-    attempts: t.word.attempts,
-    incorrect: t.word.incorrect,
-    notes: t.word.notes || undefined,
-  }));
+  const targetSpecs = targets.map((t, idx) => {
+    const enabledSenses = t.word.senses.filter((s) => s.enabled);
+    const isPolysemous = enabledSenses.length >= 2 && Boolean(t.targetSense);
+    return {
+      targetIndex: idx,
+      term: t.word.term,
+      kind: t.word.kind,
+      dimension: t.dimension,
+      dimensionLabel: DIMENSION_LABELS[t.dimension],
+      priorMissDistractor: t.word.lastDistractor,
+      attempts: t.word.attempts,
+      incorrect: t.word.incorrect,
+      notes: t.word.notes || undefined,
+      targetSense: isPolysemous && t.targetSense
+        ? {
+            partOfSpeech: t.targetSense.partOfSpeech,
+            label: t.targetSense.label,
+            definition: t.targetSense.definition,
+            registerTag: t.targetSense.registerTag,
+          }
+        : undefined,
+      siblingSenses: isPolysemous && t.targetSense
+        ? enabledSenses
+            .filter((s) => s.id !== t.targetSense!.id)
+            .map((s) => ({
+              partOfSpeech: s.partOfSpeech,
+              label: s.label,
+              definition: s.definition,
+            }))
+        : undefined,
+    };
+  });
 
   const systemInstruction = [
     "You are an elite lexical sparring partner crafting GRE/editorial-grade multiple-choice vocabulary and mental-model quiz items.",
@@ -229,6 +278,7 @@ async function generateWithGemini(
     "7. Vary domains (engineering, diplomacy, finance, architecture, history, science, rhetoric) and DO NOT repeat any prompt context from recentPrompts.",
     "8. ALWAYS populate the 'definitions' array with crisp dictionary definitions for EVERY vocabulary word or idiom appearing in the question prompt (including both words of any analogy stem, any words contrasted in the prompt like 'factious' and 'fractious', and the target word/idiom itself). This glossary is revealed strictly AFTER the user submits their answer.",
     "9. Represent all vocabulary words, phrases, analogy terms, standalone choice words/phrases, and glossary definition 'term' values in lowercase (only capitalize the first letter of full sentences).",
+    "10. MULTI-SENSE TARGETING: Whenever a target includes 'targetSense' and 'siblingSenses', craft the question so it UNIQUELY tests 'targetSense' (NOT any sibling sense). For polysemous words, you may include a sharp distractor or context that separates 'targetSense' from its more everyday sibling meaning, without ever leaking the answer.",
   ].join("\n");
 
   const userPrompt = JSON.stringify(
@@ -386,6 +436,7 @@ async function generateWithGemini(
 
       saveToQuestionCache({
         wordId: target.word.id,
+        senseId: target.targetSense?.id ?? null,
         dimension,
         prompt: q.prompt.trim(),
         promptSignature: sig,
@@ -398,6 +449,7 @@ async function generateWithGemini(
 
       results.set(q.targetIndex, {
         wordId: target.word.id,
+        senseId: target.targetSense?.id ?? null,
         term: target.word.term,
         kind: target.word.kind,
         questionFormat: "mcq",
@@ -451,16 +503,40 @@ function buildFallbackProductionQuestion(
     "a diplomacy or negotiations briefing",
   ];
   const domain = domains[target.word.id % domains.length];
+
+  const enabledSenses = target.word.senses.filter((s) => s.enabled);
+  const ts = target.targetSense;
+  const isPolysemous = enabledSenses.length >= 2 && Boolean(ts);
+  let senseConstraint = "";
+  if (isPolysemous && ts) {
+    const siblings = enabledSenses.filter((s) => s.id !== ts.id);
+    const hasUniquePos =
+      Boolean(ts.partOfSpeech) &&
+      siblings.every((s) => s.partOfSpeech !== ts.partOfSpeech);
+    const masteredSiblings = siblings.filter(
+      (s) => s.recallMastered || s.activeMastered
+    );
+    if (hasUniquePos) {
+      senseConstraint = ` as a ${ts.partOfSpeech}`;
+    } else if (masteredSiblings.length > 0) {
+      const excluded = masteredSiblings
+        .map((s) => `"${s.label}"`)
+        .join(" or ");
+      senseConstraint = ` in a meaning other than ${excluded}`;
+    }
+  }
+
   const prompt = isIdiom
     ? `Write 1–2 original sentences set in ${domain} that naturally apply ${term}, giving enough surrounding context to demonstrate its exact meaning.`
-    : `Write 1–2 original sentences set in ${domain} using "${term}" (any grammatical form), giving enough surrounding context so a reader can infer its exact meaning without ambiguity.`;
+    : `Write 1–2 original sentences set in ${domain} using "${term}"${senseConstraint || " (any grammatical form)"}, giving enough surrounding context so a reader can infer its exact meaning without ambiguity.`;
   const hint = isIdiom
     ? `Consider the exact situation where ${term} applies and ground it in a concrete detail rather than explaining it abstractly.`
-    : `Think carefully about "${term}"'s exact part of speech, register, and what makes it sharper than a generic everyday substitute.`;
+    : `Think carefully about "${term}"'s exact part of speech${ts?.partOfSpeech ? ` (${ts.partOfSpeech})` : ""}, register, and what makes it sharper than a generic everyday substitute.`;
   const sig = computePromptSignature(term, "active_production", prompt);
 
   return {
     wordId: target.word.id,
+    senseId: ts?.id ?? null,
     term,
     kind: target.word.kind,
     questionFormat: "production",
@@ -475,8 +551,9 @@ function buildFallbackProductionQuestion(
     definitions: [
       {
         term,
-        partOfSpeech: isIdiom ? "idiom" : undefined,
+        partOfSpeech: ts?.partOfSpeech || (isIdiom ? "idiom" : undefined),
         definition:
+          ts?.definition ||
           target.word.notes ||
           `Target ${isIdiom ? "idiom/aphorism" : "vocabulary term"} practiced in active sentence production.`,
       },
@@ -512,6 +589,10 @@ async function generateProductionWithGemini(
     "6. 'usageNote' is a concise 1–2 sentence register/collocation takeaway revealed strictly AFTER submission.",
     "7. 'definitions' provides crisp dictionary definitions for the target word/idiom (and any notable words in the prompt), with ALL 'term' values in lowercase.",
     "8. Keep all vocabulary words and phrases lowercase, and NEVER repeat prompts from recentPromptsToAvoid.",
+    "9. MULTI-SENSE ZERO-SPOILER STEERING: When a target includes 'multiSenseSteering':",
+    "   - If 'uniquePartOfSpeech' is provided (e.g., 'verb' when the other sense is 'noun'), explicitly require ONLY that part of speech inside 'prompt' (e.g., 'Use \"husband\" as a verb in 1–2 sentences from a strategy memo...') — NEVER hint at the meaning!",
+    "   - Else if 'excludeAlreadyMasteredLabels' is non-empty, steer via exclusion ONLY of meanings the learner already mastered (e.g., 'Write 1–2 sentences in a policy column using \"sanction\" in a meaning other than \"authorize / officially approve\"...'). NEVER hint at or describe the unmastered target sense!",
+    "   - Else (same POS and no sibling sense mastered yet), keep 'prompt' completely neutral with zero meaning clues.",
   ].join("\n");
 
   const responseSchema = {
@@ -575,13 +656,54 @@ async function generateProductionWithGemini(
               {
                 text: JSON.stringify(
                   {
-                    targets: targets.map((t, idx) => ({
-                      targetIndex: idx,
-                      term: t.word.term,
-                      kind: t.word.kind,
-                      priorMissDistractor: t.word.lastDistractor,
-                      notes: t.word.notes || undefined,
-                    })),
+                    targets: targets.map((t, idx) => {
+                      const enabledSenses = t.word.senses.filter(
+                        (s) => s.enabled
+                      );
+                      const ts = t.targetSense;
+                      const isPolysemous =
+                        enabledSenses.length >= 2 && Boolean(ts);
+                      let multiSenseSteering:
+                        | {
+                            targetPartOfSpeech: string;
+                            targetDefinitionForPostAnswerOnly: string;
+                            uniquePartOfSpeech?: string;
+                            excludeAlreadyMasteredLabels?: string[];
+                          }
+                        | undefined;
+                      if (isPolysemous && ts) {
+                        const siblings = enabledSenses.filter(
+                          (s) => s.id !== ts.id
+                        );
+                        const hasUniquePos =
+                          Boolean(ts.partOfSpeech) &&
+                          siblings.every(
+                            (s) => s.partOfSpeech !== ts.partOfSpeech
+                          );
+                        const masteredSiblings = siblings.filter(
+                          (s) => s.recallMastered || s.activeMastered
+                        );
+                        multiSenseSteering = {
+                          targetPartOfSpeech: ts.partOfSpeech,
+                          targetDefinitionForPostAnswerOnly: ts.definition,
+                          uniquePartOfSpeech: hasUniquePos
+                            ? ts.partOfSpeech
+                            : undefined,
+                          excludeAlreadyMasteredLabels:
+                            !hasUniquePos && masteredSiblings.length > 0
+                              ? masteredSiblings.map((s) => s.label)
+                              : undefined,
+                        };
+                      }
+                      return {
+                        targetIndex: idx,
+                        term: t.word.term,
+                        kind: t.word.kind,
+                        priorMissDistractor: t.word.lastDistractor,
+                        notes: t.word.notes || undefined,
+                        multiSenseSteering,
+                      };
+                    }),
                     recentPromptsToAvoid: recentPrompts.slice(0, 12),
                   },
                   null,
@@ -636,6 +758,7 @@ async function generateProductionWithGemini(
 
       results.set(q.targetIndex, {
         wordId: target.word.id,
+        senseId: target.targetSense?.id ?? null,
         term: target.word.term,
         kind: target.word.kind,
         questionFormat: "production",
@@ -739,10 +862,13 @@ export async function generateQuestionsForTargets(
   for (const i of mcqIndices) {
     if (finalQuestions[i]) continue;
     const target = targets[i];
+    const isPolysemous = target.word.enabledSenseCount >= 2;
     const cached = findCachedQuestion(
       target.word.id,
       target.dimension,
-      recentSignatures
+      recentSignatures,
+      target.targetSense?.id ?? null,
+      isPolysemous
     );
 
     if (cached) {
@@ -754,6 +880,7 @@ export async function generateQuestionsForTargets(
 
       finalQuestions[i] = {
         wordId: target.word.id,
+        senseId: cached.sense_id ?? target.targetSense?.id ?? null,
         term: target.word.term,
         kind: target.word.kind,
         questionFormat: "mcq",

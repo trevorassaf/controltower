@@ -18,9 +18,52 @@ export type QuestionDimension =
 
 export type SelectionReason =
   | "error_bias"
+  | "sense_coverage"
   | "discovery"
   | "production_graduation"
   | "targeted";
+
+export type SenseRegister =
+  | "primary"
+  | "secondary"
+  | "literary"
+  | "contrasting";
+
+export type MeaningClarity = "clear" | "ambiguous" | "inscrutable";
+
+export interface WordSense {
+  id: number;
+  wordId: number;
+  senseIndex: number;
+  partOfSpeech: string;
+  label: string;
+  definition: string;
+  registerTag: SenseRegister;
+  enabled: boolean;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  productionAttempts: number;
+  productionPassed: number;
+  lastProductionSentence: string | null;
+  lastProductionScore: number | null;
+  lastTestedAt: string | null;
+  lastResult: "Correct" | "Incorrect" | null;
+  recallMastered: boolean;
+  activeMastered: boolean;
+}
+
+export interface SessionSenseSummary {
+  id: number;
+  senseIndex: number;
+  partOfSpeech: string;
+  label: string;
+  definition: string;
+  registerTag: SenseRegister;
+  recallMastered: boolean;
+  activeMastered: boolean;
+  isTarget: boolean;
+}
 
 export type OptionKey = "A" | "B" | "C" | "D";
 
@@ -63,6 +106,8 @@ export interface ProductionFeedback {
   polishedRewrite: string;
   collocations: string[];
   canRevise: boolean;
+  usedWrongSense?: boolean;
+  detectedSenseNote?: string;
 }
 
 export interface VocabWord {
@@ -86,6 +131,13 @@ export interface VocabWord {
   priority: WordPriority;
   priorityLabel: string;
   questionTypesTested: QuestionDimension[];
+  senses: WordSense[];
+  enabledSenseCount: number;
+  recallMasteredSenseCount: number;
+  activeMasteredSenseCount: number;
+  sensesScanned: boolean;
+  meaningClarity: MeaningClarity;
+  clarityReason: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +151,13 @@ export interface SessionQuestionView {
   questionFormat: QuestionFormat;
   selectionReason: SelectionReason;
   dimension: QuestionDimension;
+  senseId: number | null;
+  senseIndex: number | null;
+  senseTotal: number | null;
+  sensePartOfSpeech: string | null;
+  senseLabel?: string;
+  senseDefinition?: string;
+  allSenses?: SessionSenseSummary[];
   prompt: string;
   hint: string;
   options: ClientQuizOption[];
@@ -176,9 +235,15 @@ export interface VocabOverview {
     masteredCount: number;
     productionReadyCount: number;
     cachedQuestionsCount: number;
+    polysemousWordsCount: number;
+    totalSensesCount: number;
+    sensesMasteredCount: number;
+    unscannedWordsCount: number;
+    ambiguousPhrasesCount: number;
   };
   highPriorityWords: VocabWord[];
   recentlyAddedWords: VocabWord[];
+  ambiguousPhrases: VocabWord[];
   activeSessionId: number | null;
   engine: {
     geminiConfigured: boolean;

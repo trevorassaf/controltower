@@ -3,10 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   DrillFormat,
+  MeaningClarity,
+  SenseRegister,
   VocabKind,
   VocabOverview,
   VocabWord,
 } from "@/lib/vocab/types";
+
+interface DraftSense {
+  partOfSpeech: string;
+  label: string;
+  definition: string;
+  registerTag: SenseRegister;
+  enabled: boolean;
+}
 
 interface AddWordModalProps {
   isOpen: boolean;
@@ -42,6 +52,12 @@ export function AddWordModal({
   const [term, setTerm] = useState("");
   const [kindOverride, setKindOverride] = useState<VocabKind | null>(null);
   const [notes, setNotes] = useState("");
+  const [draftSenses, setDraftSenses] = useState<DraftSense[]>([]);
+  const [clarityWarning, setClarityWarning] = useState<{
+    clarity: MeaningClarity;
+    reason: string;
+  } | null>(null);
+  const [userEditedNote, setUserEditedNote] = useState(false);
   const [bulkText, setBulkText] = useState("");
   const [isDefining, setIsDefining] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -101,8 +117,39 @@ export function AddWordModal({
       }
       const posPrefix = data.partOfSpeech ? `(${data.partOfSpeech}) ` : "";
       setNotes(`${posPrefix}${data.definition}`);
+      setUserEditedNote(false);
       if (data.suggestedKind === "idiom" || data.suggestedKind === "word") {
         setKindOverride(data.suggestedKind);
+      }
+      if (
+        data.meaningClarity === "ambiguous" ||
+        data.meaningClarity === "inscrutable"
+      ) {
+        setClarityWarning({
+          clarity: data.meaningClarity,
+          reason:
+            data.clarityReason ||
+            "This phrase's meaning is ambiguous without context — add your intended meaning in the note below.",
+        });
+      } else {
+        setClarityWarning(null);
+      }
+      if (Array.isArray(data.senses) && data.senses.length > 0) {
+        setDraftSenses(
+          data.senses.map(
+            (s: {
+              partOfSpeech: string;
+              label: string;
+              definition: string;
+              registerTag: SenseRegister;
+            }) => ({
+              ...s,
+              enabled: true,
+            })
+          )
+        );
+      } else {
+        setDraftSenses([]);
       }
     } catch {
       setError("Network error while looking up definition.");
@@ -126,6 +173,24 @@ export function AddWordModal({
           term: cleaned,
           kind: effectiveKind,
           notes: notes.trim(),
+          meaningClarity:
+            clarityWarning && !userEditedNote
+              ? clarityWarning.clarity
+              : clarityWarning
+                ? "clear"
+                : undefined,
+          clarityReason:
+            clarityWarning && !userEditedNote ? clarityWarning.reason : "",
+          senses:
+            draftSenses.length > 0
+              ? draftSenses.map((s) => ({
+                  partOfSpeech: s.partOfSpeech,
+                  label: s.label,
+                  definition: s.definition,
+                  registerTag: s.registerTag,
+                  enabled: s.enabled,
+                }))
+              : undefined,
         }),
       });
       const data = await res.json();
@@ -137,6 +202,9 @@ export function AddWordModal({
         setRecentlyAdded((prev) => [data.word as VocabWord, ...prev]);
         setTerm("");
         setNotes("");
+        setDraftSenses([]);
+        setClarityWarning(null);
+        setUserEditedNote(false);
         setKindOverride(null);
         if (data.overview) {
           await onWordsAdded(data.overview as VocabOverview);
@@ -263,6 +331,9 @@ export function AddWordModal({
                 value={term}
                 onChange={(e) => {
                   setTerm(e.target.value);
+                  setDraftSenses([]);
+                  setClarityWarning(null);
+                  setUserEditedNote(false);
                   if (!e.target.value.trim()) setKindOverride(null);
                 }}
                 placeholder='e.g. perspicacious  or  "strong opinions, loosely held"'
@@ -312,6 +383,23 @@ export function AddWordModal({
               )}
             </div>
 
+            {clarityWarning && (
+              <div className="border border-[#ed6748]/65 bg-[#1b0e0d]/90 px-3 py-2.5">
+                <div className="font-mono text-[10px] font-semibold tracking-[0.16em] text-[#ff9379]">
+                  {clarityWarning.clarity === "inscrutable"
+                    ? "INSCRUTABLE MEANING FLAGGED"
+                    : "AMBIGUOUS MEANING FLAGGED"}
+                </div>
+                <p className="mt-1 text-xs leading-snug text-[#f2b3a4]">
+                  {clarityWarning.reason}
+                </p>
+                <p className="mt-1 font-mono text-[10px] text-[#b48980]">
+                  Edit the note below with what this phrase means to you to
+                  resolve this flag, or add it now and clarify later in Lexicon.
+                </p>
+              </div>
+            )}
+
             <div>
               <label className="mb-1 block font-mono text-[9px] tracking-[0.16em] text-[#789198]">
                 OPTIONAL CONTEXT / DEFINITION NOTE (USED BY GEMINI WHEN CRAFTING DRILLS)
@@ -319,11 +407,65 @@ export function AddWordModal({
               <input
                 type="text"
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => {
+                  setNotes(e.target.value);
+                  setUserEditedNote(true);
+                }}
                 placeholder="Optional nuance, source quote, or definition..."
                 className="w-full border border-[#3cc9e8]/22 bg-[#05080b] px-3 py-2 font-mono text-xs text-[#c8dce2] placeholder:text-[#4e646c] focus:border-[#3cc9e8] focus:outline-none"
               />
             </div>
+
+            {draftSenses.length >= 2 && (
+              <div className="border border-[#3cc9e8]/30 bg-[#060d13] p-3">
+                <div className="mb-2 flex items-center justify-between font-mono text-[9px] tracking-[0.16em] text-[#3cc9e8]">
+                  <span>
+                    DETECTED {draftSenses.length} DISTINCT MEANINGS — SELECT
+                    WHICH TO DRILL
+                  </span>
+                  <span className="text-[#789198]">
+                    {draftSenses.filter((s) => s.enabled).length}/
+                    {draftSenses.length} ENABLED
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {draftSenses.map((s, idx) => (
+                    <label
+                      key={`${s.partOfSpeech}-${idx}`}
+                      className="flex cursor-pointer items-start gap-2 border border-[#3cc9e8]/15 bg-[#05080b] px-2.5 py-1.5"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={s.enabled}
+                        onChange={() =>
+                          setDraftSenses((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, enabled: !item.enabled }
+                                : item
+                            )
+                          )
+                        }
+                        className="mt-1 accent-[#3cc9e8]"
+                      />
+                      <div className="min-w-0 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[9px] italic text-[#789198]">
+                            {s.partOfSpeech}
+                          </span>
+                          <span className="font-medium text-[#e8f6fa]">
+                            {s.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#9eb5bc]">
+                          {s.definition}
+                        </p>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -406,6 +548,16 @@ export function AddWordModal({
                       <span className="border border-[#3cc9e8]/25 px-1.5 py-0.5 font-mono text-[8px] text-[#7ea3ae]">
                         {w.kind === "idiom" ? "PHRASE" : "WORD"}
                       </span>
+                      {w.meaningClarity !== "clear" && (
+                        <span
+                          title={w.clarityReason}
+                          className="border border-[#ed6748]/65 bg-[#ed6748]/16 px-1.5 py-0.5 font-mono text-[8px] font-semibold text-[#ff9379]"
+                        >
+                          {w.meaningClarity === "inscrutable"
+                            ? "INSCRUTABLE"
+                            : "AMBIGUOUS"}
+                        </span>
+                      )}
                     </div>
                     {w.notes && (
                       <p className="truncate font-mono text-[10px] text-[#789198]">

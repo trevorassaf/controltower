@@ -3,6 +3,7 @@ import type {
   ProductionRubricAxis,
   ProductionVerdict,
   VocabKind,
+  WordSense,
 } from "./types";
 
 interface GeminiGradeResponse {
@@ -14,6 +15,8 @@ interface GeminiGradeResponse {
   feedback: string;
   polishedRewrite: string;
   collocations: string[];
+  usedWrongSense?: boolean;
+  detectedSenseNote?: string;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -138,6 +141,8 @@ export async function gradeProductionSentence(params: {
   usageNote: string;
   forfeit: boolean;
   isRevision: boolean;
+  targetSense?: WordSense | null;
+  siblingSenses?: WordSense[];
 }): Promise<ProductionFeedback> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -197,6 +202,13 @@ export async function gradeProductionSentence(params: {
                     term: params.term,
                     kind: params.kind,
                     scenarioPrompt: params.prompt,
+                    targetSense: params.targetSense
+                      ? {
+                          partOfSpeech: params.targetSense.partOfSpeech,
+                          label: params.targetSense.label,
+                          definition: params.targetSense.definition,
+                        }
+                      : undefined,
                   }),
                 },
               ],
@@ -247,10 +259,13 @@ export async function gradeProductionSentence(params: {
     "3. Register & Connotation (0–25): Does tone and connotation fit the word naturally without feeling forced?",
     "4. Contextual Signal (0–25): Does the surrounding sentence give enough concrete context that a reader could infer why this exact word was chosen over a generic word? Vague sentences like 'We should extirpate the problem' MUST score <= 12 on Contextual Signal (making total score borderline 55–74 rather than a pass!).",
     "Scoring bands: 75–100 = Strong Pass; 55–74 = Borderline (grammatical but too thin/vague — learner gets 1 chance to revise); 0–54 = Miss/Misuse.",
+    "MULTI-SENSE RULE: If 'targetSense' and 'siblingSenses' are provided (a polysemous word), check whether the learner's sentence actually demonstrates 'targetSense'. If the sentence is grammatically valid and accurately uses one of the 'siblingSenses' instead of 'targetSense' (for example, using an already-mastered sense instead of the targeted secondary sense), set usedWrongSense = true, write a concise detectedSenseNote explaining which sense they used vs. asking them to demonstrate the other sense (without giving away a full rewrite if isRevisionAttempt is false), and score total between 58 and 68 (Borderline) so they earn 1 free revision rather than a pass or unfair harsh miss.",
     "Also return:",
     "- feedback: 2–3 sharp, constructive sentences critiquing what worked and what specific nuance to sharpen.",
-    "- polishedRewrite: A crisp, natural editorial rewrite of the LEARNER'S OWN scenario showing ideal usage.",
-    "- collocations: 3–4 short lowercase collocations or natural frames for the target term.",
+    "- polishedRewrite: A crisp, natural editorial rewrite of the LEARNER'S OWN scenario showing ideal usage of the target sense.",
+    "- collocations: 3–4 short lowercase collocations or natural frames for the target term (in the target sense).",
+    "- usedWrongSense: boolean (true ONLY when a polysemous word's sibling sense was validly used instead of targetSense).",
+    "- detectedSenseNote: optional short string when usedWrongSense is true.",
   ].join("\n");
 
   const responseSchema = {
@@ -276,6 +291,8 @@ export async function gradeProductionSentence(params: {
         type: "ARRAY",
         items: { type: "STRING" },
       },
+      usedWrongSense: { type: "BOOLEAN" },
+      detectedSenseNote: { type: "STRING" },
     },
     required: ["axes", "feedback", "polishedRewrite", "collocations"],
   };
@@ -312,6 +329,23 @@ export async function gradeProductionSentence(params: {
                   scenarioPrompt: params.prompt,
                   learnerSentence: params.userResponse.trim(),
                   isRevisionAttempt: params.isRevision,
+                  targetSense: params.targetSense
+                    ? {
+                        partOfSpeech: params.targetSense.partOfSpeech,
+                        label: params.targetSense.label,
+                        definition: params.targetSense.definition,
+                      }
+                    : undefined,
+                  siblingSenses:
+                    params.siblingSenses && params.siblingSenses.length > 0
+                      ? params.siblingSenses.map((s) => ({
+                          partOfSpeech: s.partOfSpeech,
+                          label: s.label,
+                          definition: s.definition,
+                          alreadyMastered:
+                            s.recallMastered || s.activeMastered,
+                        }))
+                      : undefined,
                 }),
               },
             ],
@@ -357,11 +391,15 @@ export async function gradeProductionSentence(params: {
     }));
 
     const totalScore = axes.reduce((sum, a) => sum + a.score, 0);
-    const verdict = verdictFromScore(totalScore);
+    const usedWrongSense = Boolean(parsed.usedWrongSense);
+    // Guardrail: never allow a Strong Pass if the learner used a sibling sense instead of targetSense
+    const effectiveScore =
+      usedWrongSense && totalScore >= 75 ? 66 : totalScore;
+    const verdict = verdictFromScore(effectiveScore);
 
     return {
       verdict,
-      score: totalScore,
+      score: effectiveScore,
       axes,
       feedback: (parsed.feedback || "").trim(),
       polishedRewrite: (parsed.polishedRewrite || "").trim(),
@@ -372,6 +410,8 @@ export async function gradeProductionSentence(params: {
             .filter(Boolean)
         : [params.term],
       canRevise: verdict === "borderline" && !params.isRevision,
+      usedWrongSense: usedWrongSense || undefined,
+      detectedSenseNote: parsed.detectedSenseNote?.trim() || undefined,
     };
   } catch (err) {
     console.warn(

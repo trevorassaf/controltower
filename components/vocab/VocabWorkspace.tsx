@@ -53,6 +53,7 @@ export function VocabWorkspace({
   const [activeTab, setActiveTab] = useState<VocabTabId>(
     driveConnectedJustNow ? "lexicon" : "drill"
   );
+  const [lexiconClarityOnly, setLexiconClarityOnly] = useState<boolean>(false);
   const [drillFormat, setDrillFormat] = useState<DrillFormat>("mixed");
   const [addModalOpen, setAddModalOpen] = useState<boolean>(false);
   const [addModalMode, setAddModalMode] = useState<"single" | "bulk">("single");
@@ -152,6 +153,9 @@ export function VocabWorkspace({
   const handleSelectTab = useCallback(
     (tabId: VocabTabId) => {
       setActiveTab(tabId);
+      if (tabId !== "lexicon") {
+        setLexiconClarityOnly(false);
+      }
       if ((tabId === "mastery" || tabId === "lexicon") && words.length === 0) {
         void refreshWords();
       }
@@ -161,6 +165,14 @@ export function VocabWorkspace({
     },
     [refreshSessions, refreshWords, sessions.length, words.length]
   );
+
+  const handleOpenFlaggedPhrases = useCallback(() => {
+    setLexiconClarityOnly(true);
+    setActiveTab("lexicon");
+    if (words.length === 0) {
+      void refreshWords();
+    }
+  }, [refreshWords, words.length]);
 
   // Auto-launch requested slot when clicking a dashboard quiz notification
   useEffect(() => {
@@ -210,7 +222,8 @@ export function VocabWorkspace({
     async (
       slot?: QuizSlot,
       targetWordId?: number,
-      overrideFormat?: DrillFormat
+      overrideFormat?: DrillFormat,
+      targetSenseId?: number
     ) => {
       if (isStarting) return;
       setIsStarting(true);
@@ -223,6 +236,7 @@ export function VocabWorkspace({
             slot: slot ?? overview.recommendedSlot,
             drillFormat: overrideFormat ?? drillFormat,
             targetWordId,
+            targetSenseId,
           }),
         });
         const data = await res.json();
@@ -398,6 +412,12 @@ export function VocabWorkspace({
                         }`}
                       />
                       <span>{tab.label}</span>
+                      {tab.id === "lexicon" &&
+                        overview.stats.ambiguousPhrasesCount > 0 && (
+                          <span className="ml-1 border border-[#ed6748]/70 bg-[#ed6748]/20 px-1.5 py-0.2 font-mono text-[8px] font-semibold text-[#ff9379]">
+                            {overview.stats.ambiguousPhrasesCount}
+                          </span>
+                        )}
                     </button>
                   );
                 })}
@@ -508,6 +528,7 @@ export function VocabWorkspace({
                 onExitSession={() => setSession(null)}
                 onSessionUpdated={handleSessionUpdated}
                 onOpenMastery={() => handleSelectTab("mastery")}
+                onOpenFlaggedPhrases={handleOpenFlaggedPhrases}
                 onOpenAddWord={(mode = "single") => {
                   setAddModalMode(mode);
                   setAddModalOpen(true);
@@ -525,8 +546,8 @@ export function VocabWorkspace({
               words={words}
               isLoading={isLoadingWords}
               isStartingQuiz={isStarting}
-              onDrillWord={(wordId, format) =>
-                handleStartQuiz("bonus", wordId, format)
+              onDrillWord={(wordId, format, senseId) =>
+                handleStartQuiz("bonus", wordId, format, senseId)
               }
             />
           )}
@@ -541,13 +562,18 @@ export function VocabWorkspace({
 
           {activeTab === "lexicon" && (
             <LexiconManager
+              key={lexiconClarityOnly ? "clarity-filter" : "all-lexicon"}
               overview={overview}
               words={words}
+              initialOnlyNeedsClarity={lexiconClarityOnly}
               onRefreshAll={refreshAll}
               onOpenBulkAdd={() => {
                 setAddModalMode("bulk");
                 setAddModalOpen(true);
               }}
+              onDrillSense={(wordId, senseId, format) =>
+                handleStartQuiz("bonus", wordId, format, senseId)
+              }
               onSyncDrive={handleSyncDrive}
               onDisconnectDrive={handleDisconnectDrive}
               isSyncing={isSyncing}

@@ -25,7 +25,8 @@ interface DrillConsoleProps {
   onStartQuiz: (
     slot?: QuizSlot,
     targetWordId?: number,
-    overrideFormat?: DrillFormat
+    overrideFormat?: DrillFormat,
+    targetSenseId?: number
   ) => Promise<void>;
   onLoadSession: (sessionId: number) => Promise<void>;
   onAbandonSession: (sessionId: number) => Promise<void>;
@@ -35,6 +36,7 @@ interface DrillConsoleProps {
     overview: VocabOverview
   ) => void;
   onOpenMastery: () => void;
+  onOpenFlaggedPhrases: () => void;
   onOpenAddWord: (mode?: "single" | "bulk") => void;
   onEnsureWordsLoaded: () => Promise<void>;
   onQuickSyncSheet?: () => Promise<void>;
@@ -98,6 +100,7 @@ export function DrillConsole({
   onExitSession,
   onSessionUpdated,
   onOpenMastery,
+  onOpenFlaggedPhrases,
   onOpenAddWord,
   onEnsureWordsLoaded,
   onQuickSyncSheet,
@@ -548,6 +551,40 @@ export function DrillConsole({
         </div>
       </section>
 
+      {/* Ambiguous / Inscrutable Phrase Alert Bar (standby view only) */}
+      {!session && overview.stats.ambiguousPhrasesCount > 0 && (
+        <section className="flex flex-wrap items-center justify-between gap-3 border border-[#ed6748]/55 bg-[#1b0e0d]/85 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.18em] text-[#ff9379]">
+              <span className="h-2 w-2 bg-[#ed6748]" />
+              <span>
+                {overview.stats.ambiguousPhrasesCount}{" "}
+                {overview.stats.ambiguousPhrasesCount === 1
+                  ? "PHRASE HAS AN AMBIGUOUS OR INSCRUTABLE MEANING"
+                  : "PHRASES HAVE AMBIGUOUS OR INSCRUTABLE MEANINGS"}
+              </span>
+            </div>
+            <p className="mt-1 truncate font-mono text-[11px] text-[#c2a49e]">
+              Clarify what you mean so drills test your intended takeaway:{" "}
+              {overview.ambiguousPhrases
+                .slice(0, 4)
+                .map((p) => p.term)
+                .join(" · ")}
+              {overview.ambiguousPhrases.length > 4
+                ? ` +${overview.ambiguousPhrases.length - 4} more`
+                : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenFlaggedPhrases}
+            className="shrink-0 border border-[#ed6748] bg-[#ed6748]/18 px-3.5 py-1.5 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#ff9d86] transition-colors hover:bg-[#ed6748] hover:text-[#05080a]"
+          >
+            REVIEW &amp; CLARIFY →
+          </button>
+        </section>
+      )}
+
       {/* Main Drill Area: Standby Briefing | Session Debrief Page | Active Quiz Runner */}
       {!session ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_320px_320px]">
@@ -784,9 +821,23 @@ export function DrillConsole({
                           <span className="truncate font-sans text-sm font-medium text-[#e8f6fa]">
                             {w.term}
                           </span>
-                          <span className="shrink-0 border border-[#3cc9e8]/22 px-1.5 py-0.5 font-mono text-[8px] tracking-[0.12em] text-[#7ea3ae]">
-                            {w.kind === "idiom" ? "PHRASE" : "WORD"}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {w.meaningClarity !== "clear" && (
+                              <button
+                                type="button"
+                                onClick={onOpenFlaggedPhrases}
+                                title={w.clarityReason || "Meaning needs clarification"}
+                                className="border border-[#ed6748]/65 bg-[#ed6748]/15 px-1.5 py-0.5 font-mono text-[8px] font-semibold tracking-[0.12em] text-[#ff9379] hover:bg-[#ed6748] hover:text-[#05080a]"
+                              >
+                                {w.meaningClarity === "inscrutable"
+                                  ? "INSCRUTABLE"
+                                  : "AMBIGUOUS"}
+                              </button>
+                            )}
+                            <span className="border border-[#3cc9e8]/22 px-1.5 py-0.5 font-mono text-[8px] tracking-[0.12em] text-[#7ea3ae]">
+                              {w.kind === "idiom" ? "PHRASE" : "WORD"}
+                            </span>
+                          </div>
                         </div>
                         {w.notes && (
                           <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#8fa7af]">
@@ -1222,8 +1273,8 @@ export function DrillConsole({
               words={words}
               isLoading={isLoadingWords}
               isStartingQuiz={isStarting}
-              onDrillWord={(wordId, format) =>
-                onStartQuiz("bonus", wordId, format)
+              onDrillWord={(wordId, format, senseId) =>
+                onStartQuiz("bonus", wordId, format, senseId)
               }
             />
           </div>
@@ -1324,23 +1375,39 @@ export function DrillConsole({
                     className={`border px-2 py-0.5 ${
                       activeQuestion.selectionReason === "error_bias"
                         ? "border-[#ed6748]/60 bg-[#ed6748]/14 text-[#ed6748]"
-                        : activeQuestion.selectionReason ===
-                            "production_graduation"
-                          ? "border-[#3cc9e8]/60 bg-[#3cc9e8]/12 text-[#ddf4f9]"
-                          : activeQuestion.selectionReason === "targeted"
-                            ? "border-[#ddf4f9]/60 bg-[#ddf4f9]/12 text-[#ddf4f9]"
-                            : "border-[#3cc9e8]/30 text-[#7fa2ad]"
+                        : activeQuestion.selectionReason === "sense_coverage"
+                          ? "border-[#3cc9e8]/60 bg-[#3cc9e8]/12 text-[#3cc9e8]"
+                          : activeQuestion.selectionReason ===
+                              "production_graduation"
+                            ? "border-[#3cc9e8]/60 bg-[#3cc9e8]/12 text-[#ddf4f9]"
+                            : activeQuestion.selectionReason === "targeted"
+                              ? "border-[#ddf4f9]/60 bg-[#ddf4f9]/12 text-[#ddf4f9]"
+                              : "border-[#3cc9e8]/30 text-[#7fa2ad]"
                     }`}
                   >
                     {activeQuestion.selectionReason === "error_bias"
                       ? "ERROR BIAS"
-                      : activeQuestion.selectionReason ===
-                          "production_graduation"
-                        ? "RECALL → PRODUCTION"
-                        : activeQuestion.selectionReason === "targeted"
-                          ? "TARGETED"
-                          : "DISCOVERY"}
+                      : activeQuestion.selectionReason === "sense_coverage"
+                        ? "SENSE COVERAGE"
+                        : activeQuestion.selectionReason ===
+                            "production_graduation"
+                          ? "RECALL → PRODUCTION"
+                          : activeQuestion.selectionReason === "targeted"
+                            ? "TARGETED"
+                            : "DISCOVERY"}
                   </span>
+                  {activeQuestion.senseTotal &&
+                    activeQuestion.senseTotal >= 2 &&
+                    activeQuestion.senseIndex && (
+                      <span className="border border-[#789198]/40 bg-[#0b1116] px-2 py-0.5 text-[#9eb5bc]">
+                        SENSE {activeQuestion.senseIndex}/
+                        {activeQuestion.senseTotal}
+                        {activeQuestion.answered &&
+                        activeQuestion.sensePartOfSpeech
+                          ? ` · ${activeQuestion.sensePartOfSpeech.toUpperCase()}`
+                          : ""}
+                      </span>
+                    )}
                   <span className="border border-[#3cc9e8]/20 px-2 py-0.5 text-[#6b838b]">
                     {activeQuestion.kind === "idiom"
                       ? "IDIOM / APHORISM"
@@ -1551,6 +1618,18 @@ export function DrillConsole({
                           })}
                         </div>
 
+                        {/* Wrong-Sense Alert (Multi-Sense Words) */}
+                        {activeQuestion.productionFeedback.usedWrongSense && (
+                          <div className="border border-[#f0b354]/45 bg-[#1b1508]/90 px-3 py-2 text-xs text-[#ffd996]">
+                            <span className="mr-1.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f0b354]">
+                              ALTERNATE SENSE USED:
+                            </span>
+                            {activeQuestion.productionFeedback
+                              .detectedSenseNote ||
+                              "Your sentence used a different sense than the one targeted here. Click Revise & Retry to demonstrate the other meaning."}
+                          </div>
+                        )}
+
                         {/* Sparring Critique */}
                         <div>
                           <div className="font-mono text-[9px] tracking-[0.18em] text-[#7fa4b0]">
@@ -1605,6 +1684,73 @@ export function DrillConsole({
                             {activeQuestion.usageNote}
                           </p>
                         )}
+
+                        {/* Multi-Sense Map (Revealed strictly post-submit for polysemous words) */}
+                        {activeQuestion.allSenses &&
+                          activeQuestion.allSenses.length >= 2 && (
+                            <div className="border-t border-white/10 pt-3">
+                              <div className="mb-2 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-[#7fa4b0]">
+                                <span>
+                                  SENSE MAP // {activeQuestion.term} (
+                                  {activeQuestion.allSenses.length} MEANINGS)
+                                </span>
+                                <span>
+                                  {
+                                    activeQuestion.allSenses.filter(
+                                      (s) => s.activeMastered
+                                    ).length
+                                  }
+                                  /{activeQuestion.allSenses.length} ACTIVE
+                                  MASTERED
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                {activeQuestion.allSenses.map((s) => (
+                                  <div
+                                    key={s.id}
+                                    className={`border px-3 py-2 ${
+                                      s.isTarget
+                                        ? "border-[#3cc9e8]/55 bg-[#09151d]"
+                                        : "border-[#789198]/22 bg-[#060a0e]/85"
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="font-mono text-[9px] text-[#7fa4b0]">
+                                          #{s.senseIndex}
+                                        </span>
+                                        {s.partOfSpeech && (
+                                          <span className="font-mono text-[9px] italic text-[#789198]">
+                                            {s.partOfSpeech}
+                                          </span>
+                                        )}
+                                        <span className="font-sans text-xs font-medium text-[#e8f6fa]">
+                                          {s.label}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1 font-mono text-[8px] tracking-[0.12em]">
+                                        {s.isTarget && (
+                                          <span className="border border-[#3cc9e8]/50 px-1.5 py-0.5 text-[#3cc9e8]">
+                                            TESTED
+                                          </span>
+                                        )}
+                                        <span className="border border-[#789198]/30 px-1.5 py-0.5 text-[#9eb5bc]">
+                                          {s.activeMastered
+                                            ? "ACTIVE"
+                                            : s.recallMastered
+                                              ? "RECALL"
+                                              : "OPEN"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <p className="mt-1 text-xs leading-snug text-[#a8c2ca]">
+                                      {s.definition}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                         {activeQuestion.definitions &&
                           activeQuestion.definitions.length > 0 && (
@@ -1798,6 +1944,72 @@ export function DrillConsole({
                           {activeQuestion.usageNote}
                         </p>
                       )}
+
+                      {activeQuestion.allSenses &&
+                        activeQuestion.allSenses.length >= 2 && (
+                          <div className="mt-3 border-t border-white/10 pt-3">
+                            <div className="mb-2 flex items-center justify-between font-mono text-[9px] tracking-[0.18em] text-[#7fa4b0]">
+                              <span>
+                                SENSE MAP // {activeQuestion.term} (
+                                {activeQuestion.allSenses.length} MEANINGS)
+                              </span>
+                              <span>
+                                {
+                                  activeQuestion.allSenses.filter(
+                                    (s) => s.activeMastered
+                                  ).length
+                                }
+                                /{activeQuestion.allSenses.length} ACTIVE
+                                MASTERED
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {activeQuestion.allSenses.map((s) => (
+                                <div
+                                  key={s.id}
+                                  className={`border px-3 py-2 ${
+                                    s.isTarget
+                                      ? "border-[#3cc9e8]/55 bg-[#09151d]"
+                                      : "border-[#789198]/22 bg-[#060a0e]/85"
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-mono text-[9px] text-[#7fa4b0]">
+                                        #{s.senseIndex}
+                                      </span>
+                                      {s.partOfSpeech && (
+                                        <span className="font-mono text-[9px] italic text-[#789198]">
+                                          {s.partOfSpeech}
+                                        </span>
+                                      )}
+                                      <span className="font-sans text-xs font-medium text-[#e8f6fa]">
+                                        {s.label}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1 font-mono text-[8px] tracking-[0.12em]">
+                                      {s.isTarget && (
+                                        <span className="border border-[#3cc9e8]/50 px-1.5 py-0.5 text-[#3cc9e8]">
+                                          TESTED
+                                        </span>
+                                      )}
+                                      <span className="border border-[#789198]/30 px-1.5 py-0.5 text-[#9eb5bc]">
+                                        {s.activeMastered
+                                          ? "ACTIVE"
+                                          : s.recallMastered
+                                            ? "RECALL"
+                                            : "OPEN"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <p className="mt-1 text-xs leading-snug text-[#a8c2ca]">
+                                    {s.definition}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                       {activeQuestion.definitions &&
                         activeQuestion.definitions.length > 0 && (
