@@ -1486,14 +1486,8 @@ export function DrillConsole({
                           </div>
 
                           {tierDeltas[activeQuestion.id] && (
-                            <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.14em]">
-                              <span
-                                className={`border px-1.5 py-0.5 ${
-                                  formatPriorityBadge(
-                                    tierDeltas[activeQuestion.id].before
-                                  ).cls
-                                }`}
-                              >
+                            <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.14em] text-[#9eb5bc]">
+                              <span className="border border-[#789198]/35 bg-[#0a0f14]/75 px-1.5 py-0.5 text-[#9eb5bc]">
                                 {
                                   formatPriorityBadge(
                                     tierDeltas[activeQuestion.id].before
@@ -1501,13 +1495,7 @@ export function DrillConsole({
                                 }
                               </span>
                               <span className="text-[#789198]">→</span>
-                              <span
-                                className={`border px-1.5 py-0.5 ${
-                                  formatPriorityBadge(
-                                    tierDeltas[activeQuestion.id].after
-                                  ).cls
-                                }`}
-                              >
+                              <span className="border border-[#789198]/35 bg-[#0a0f14]/75 px-1.5 py-0.5 text-[#9eb5bc]">
                                 {
                                   formatPriorityBadge(
                                     tierDeltas[activeQuestion.id].after
@@ -1782,14 +1770,8 @@ export function DrillConsole({
                         </div>
 
                         {tierDeltas[activeQuestion.id] && (
-                          <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.14em]">
-                            <span
-                              className={`border px-1.5 py-0.5 ${
-                                formatPriorityBadge(
-                                  tierDeltas[activeQuestion.id].before
-                                ).cls
-                              }`}
-                            >
+                          <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.14em] text-[#9eb5bc]">
+                            <span className="border border-[#789198]/35 bg-[#0a0f14]/75 px-1.5 py-0.5 text-[#9eb5bc]">
                               {
                                 formatPriorityBadge(
                                   tierDeltas[activeQuestion.id].before
@@ -1797,13 +1779,7 @@ export function DrillConsole({
                               }
                             </span>
                             <span className="text-[#789198]">→</span>
-                            <span
-                              className={`border px-1.5 py-0.5 ${
-                                formatPriorityBadge(
-                                  tierDeltas[activeQuestion.id].after
-                                ).cls
-                              }`}
-                            >
+                            <span className="border border-[#789198]/35 bg-[#0a0f14]/75 px-1.5 py-0.5 text-[#9eb5bc]">
                               {
                                 formatPriorityBadge(
                                   tierDeltas[activeQuestion.id].after
