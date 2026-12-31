@@ -345,25 +345,30 @@ export function DoorDashDashboard({
         {showSetupGuide && (
           <div className="space-y-2 border-t border-[#3cc9e8]/14 pt-3 font-mono text-[10px] text-[#8ba5ad]">
             <div className="text-[#ddf4f9]">
-              HOW REAL-TIME GMAIL AUTO-FORWARD WORKS (ADVANCED PROTECTION SAFE):
+              SELF-HOSTED GMAIL AUTO-FORWARD (ADVANCED PROTECTION SAFE):
             </div>
             <div>
-              1. Inbound Webhook URL:{" "}
-              <span className="text-[#4bd0ec]">
-                https://allicinlabs.com/api/groceries/doordash/inbound?token=&lt;DOORDASH_INBOUND_SECRET&gt;
-              </span>
+              1. Inbound Address:{" "}
+              <span className="text-[#4bd0ec]">doordash@allicinlabs.com</span>{" "}
+              (received directly by your self-hosted STARTTLS SMTP bridge on port 25).
             </div>
             <div>
-              2. Connect your inbound email router (Postmark Inbound, Resend Inbound, or Cloudflare Email Worker) to POST incoming emails to the URL above.
+              2. In GoDaddy DNS for <span className="text-[#ddf4f9]">allicinlabs.com</span>, add an{" "}
+              <span className="text-[#ddf4f9]">MX</span> record: Name{" "}
+              <span className="text-[#ddf4f9]">@</span>, Value{" "}
+              <span className="text-[#4bd0ec]">allicinlabs.com</span>, Priority{" "}
+              <span className="text-[#ddf4f9]">10</span>.
             </div>
             <div>
-              3. In Gmail → Settings → Forwarding → add your inbound address. The Google verification link will appear automatically right above this box so you can confirm in 1 click, then add a Gmail filter for{" "}
-              <span className="text-[#ddf4f9]">from:doordash.com</span> → Forward.
+              3. In Gmail → Settings → Forwarding → add{" "}
+              <span className="text-[#4bd0ec]">doordash@allicinlabs.com</span>. The Google confirmation link will appear right above this box in ~30s so you can verify in 1 click, then add a Gmail filter for{" "}
+              <span className="text-[#ddf4f9]">from:doordash.com</span> → Forward to{" "}
+              <span className="text-[#4bd0ec]">doordash@allicinlabs.com</span>.
             </div>
             <div>
-              4. To backfill your past 3 months immediately: in Gmail label{" "}
+              4. To backfill the past 3 months: label{" "}
               <span className="text-[#ddf4f9]">from:doordash.com</span> as{" "}
-              <span className="text-[#ddf4f9]">DoorDash</span>, export only that label in Google Takeout (`.mbox`), and drop it into{" "}
+              <span className="text-[#ddf4f9]">DoorDash</span>, export only that label in Google Takeout (`.mbox`), and upload it via{" "}
               <span className="text-[#4bd0ec]">IMPORT .MBOX / .EML / .CSV</span> above.
             </div>
           </div>

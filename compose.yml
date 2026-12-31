@@ -30,6 +30,28 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
+  smtp:
+    image: node:22-slim
+    container_name: controltower-smtp
+    restart: unless-stopped
+    depends_on:
+      - web
+      - caddy
+    ports:
+      - "25:25"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - SMTP_PORT=25
+      - SMTP_HOSTNAME=allicinlabs.com
+      - SMTP_ALLOWED_RECIPIENT=doordash@allicinlabs.com
+      - DOORDASH_WEBHOOK_URL=http://web:3000/api/groceries/doordash/inbound
+    volumes:
+      - ./smtp-bridge:/app:ro
+      - caddy_data:/caddy_data:ro
+    command: ["node", "/app/server.mjs"]
+
 volumes:
   caddy_data:
   caddy_config:
