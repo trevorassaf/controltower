@@ -150,7 +150,7 @@ function decodeBase64Url(input: string): string {
   }
 }
 
-function stripHtmlToReadableText(html: string): string {
+export function stripHtmlToReadableText(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -217,7 +217,7 @@ function formatEpochInTimezone(epochMs: number, timezone: string): string {
   return new Date(epochMs).toISOString().slice(0, 10);
 }
 
-interface ParsedDoorDashEmail {
+export interface ParsedDoorDashEmail {
   isValidOrderReceipt: boolean;
   skipReason?: string;
   merchantName?: string;
@@ -239,6 +239,21 @@ interface ParsedDoorDashEmail {
   }>;
 }
 
+export async function parseDoorDashEmailContent(params: {
+  subject: string;
+  from: string;
+  emailDate: string;
+  bodyText: string;
+}): Promise<ParsedDoorDashEmail> {
+  const fromGemini = await parseDoorDashEmailWithGemini(params);
+  if (fromGemini) return fromGemini;
+  return heuristicParseDoorDashEmail({
+    subject: params.subject,
+    bodyText: params.bodyText,
+    fallbackDate: params.emailDate,
+  });
+}
+
 function dollarsToCents(n: number | undefined): number {
   if (typeof n !== "number" || !Number.isFinite(n)) return 0;
   return Math.max(0, Math.round(n * 100));
@@ -258,8 +273,9 @@ function heuristicParseDoorDashEmail(params: {
     return { isValidOrderReceipt: false, skipReason: "Non-receipt DoorDash email" };
   }
 
-  const totalMatch =
-    combined.match(/(?:total\s+charged|order\s+total|total)\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i);
+  const totalMatch = combined.match(
+    /\b(?:total\s+charged|order\s+total|grand\s+total|total)\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i
+  );
   if (!totalMatch) {
     return { isValidOrderReceipt: false, skipReason: "No order total found" };
   }
@@ -274,18 +290,46 @@ function heuristicParseDoorDashEmail(params: {
     return m ? Number(m[1]) || 0 : 0;
   };
 
+  const heuristicItems: NonNullable<ParsedDoorDashEmail["items"]> = [];
+  for (const rawLine of params.bodyText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const itemMatch = line.match(
+      /^(?:(\d+)\s*[x×]\s+)?([A-Za-z][^$\n]{2,80}?)\s+\$(\d+(?:\.\d{2})?)$/
+    );
+    if (!itemMatch) continue;
+    const label = itemMatch[2].replace(/[:\-]+$/, "").trim();
+    if (
+      /^(?:subtotal|delivery\s+fee|service\s+fee|estimated\s+tax|tax|taxes|dasher\s+tip|tip|discount|promo|total|total\s+charged|order\s+total)$/i.test(
+        label
+      )
+    ) {
+      continue;
+    }
+    const qty = itemMatch[1] ? Number(itemMatch[1]) : 1;
+    const totalPrice = Number(itemMatch[3]) || 0;
+    if (totalPrice > 0) {
+      heuristicItems.push({
+        name: label,
+        category: "prepared_deli",
+        quantity: qty > 0 ? qty : 1,
+        unitPrice: qty > 0 ? Number((totalPrice / qty).toFixed(2)) : totalPrice,
+        totalPrice,
+      });
+    }
+  }
+
   return {
     isValidOrderReceipt: true,
     merchantName,
     orderDate: params.fallbackDate,
-    subtotal: pickDollar(/subtotal\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
-    tax: pickDollar(/(?:estimated\s+)?tax(?:es)?\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
-    deliveryFee: pickDollar(/delivery\s+fee\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
-    serviceFee: pickDollar(/(?:service\s+fee|fees?\s*&\s*estimated\s+tax)\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
-    tip: pickDollar(/(?:dasher\s+)?tip\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
-    discount: pickDollar(/(?:discount|promo|dashpass\s+savings?)\s*[:$-]?\s*-?\$(\d+(?:\.\d{2})?)/i),
+    subtotal: pickDollar(/\bsubtotal\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
+    tax: pickDollar(/\b(?:estimated\s+)?tax(?:es)?\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
+    deliveryFee: pickDollar(/\bdelivery\s+fee\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
+    serviceFee: pickDollar(/\b(?:service\s+fee|fees?\s*&\s*estimated\s+tax)\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
+    tip: pickDollar(/\b(?:dasher\s+)?tip\s*[:$]?\s*\$(\d+(?:\.\d{2})?)/i),
+    discount: pickDollar(/\b(?:discount|promo|dashpass\s+savings?)\s*[:$-]?\s*-?\$(\d+(?:\.\d{2})?)/i),
     total: Number(totalMatch[1]) || 0,
-    items: [],
+    items: heuristicItems,
   };
 }
 
@@ -346,7 +390,19 @@ async function parseDoorDashEmailWithGemini(params: {
         },
       },
     },
-    required: ["isValidOrderReceipt"],
+    required: [
+      "isValidOrderReceipt",
+      "merchantName",
+      "orderDate",
+      "subtotal",
+      "tax",
+      "deliveryFee",
+      "serviceFee",
+      "tip",
+      "discount",
+      "total",
+      "items",
+    ],
   };
 
   for (const model of candidateModels) {
@@ -363,7 +419,7 @@ async function parseDoorDashEmailWithGemini(params: {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 35_000);
+    const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
       const res = await fetch(endpoint, {
         method: "POST",

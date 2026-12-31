@@ -7,6 +7,7 @@ import {
   listReceipts,
 } from "./db";
 import { getGmailConnectionStatus } from "./doordash-gmail";
+import { getDoorDashInboundStatus } from "./doordash-inbound";
 import { resolveTopItemGroup } from "./item-grouping";
 import {
   CATEGORY_META,
@@ -736,6 +737,7 @@ export function buildGroceryAnalyticsOverview(): GroceryAnalyticsOverview {
     hasDemoData,
     totalReceiptsCount: groceryReceipts.length,
     gmailSync: getGmailConnectionStatus(),
+    doordashInbound: getDoorDashInboundStatus(),
     currentMonthSummary: {
       spendCents: currentSpend,
       remainingCents,

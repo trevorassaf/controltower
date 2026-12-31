@@ -198,6 +198,19 @@ export interface GmailSyncStatus {
   lastSyncSummary: string | null;
 }
 
+export interface DoorDashInboundStatus {
+  webhookConfigured: boolean;
+  lastReceivedAt: string | null;
+  lastSummary: string | null;
+  pendingConfirmation: {
+    receivedAt: string;
+    subject: string;
+    confirmationCode: string | null;
+    confirmationUrl: string | null;
+    snippet: string;
+  } | null;
+}
+
 export interface DoorDashTravelSummary {
   currentMonthSpendCents: number;
   currentMonthOrderCount: number;
@@ -270,6 +283,7 @@ export interface GroceryAnalyticsOverview {
   hasDemoData: boolean;
   totalReceiptsCount: number;
   gmailSync: GmailSyncStatus;
+  doordashInbound: DoorDashInboundStatus;
   currentMonthSummary: {
     spendCents: number;
     remainingCents: number;

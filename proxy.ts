@@ -6,7 +6,7 @@ import {
   verifySessionToken,
 } from "@/lib/auth";
 
-const PUBLIC_PATHS = ["/login", "/api/health"];
+const PUBLIC_PATHS = ["/login", "/api/health", "/api/groceries/doordash/inbound"];
 const PUBLIC_PREFIXES = ["/api/auth/", "/_next/"];
 
 function isPublicPath(pathname: string): boolean {

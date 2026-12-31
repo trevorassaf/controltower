@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   CATEGORY_META,
   type GroceryAnalyticsOverview,
@@ -15,13 +15,13 @@ import { ThreeMonthPerformanceChart } from "./ThreeMonthPerformanceChart";
 
 interface DoorDashDashboardProps {
   overview: GroceryAnalyticsOverview;
-  isSyncingGmail: boolean;
-  isPollingGmail: boolean;
+  isPollingLive: boolean;
   autoPollEnabled: boolean;
   togglingTravelId: number | null;
   onToggleAutoPoll: () => void;
-  onSyncGmail: (daysBack: number) => Promise<void>;
-  onDisconnectGmail: () => Promise<void>;
+  onRefreshLiveNow: () => Promise<void>;
+  onDismissConfirmation: () => Promise<void>;
+  onImportComplete: (summary: string, nextOverview: GroceryAnalyticsOverview) => void;
   onUpdateBudget: (dollars: number) => Promise<void>;
   onToggleTravel: (id: number, nextIsTravel: boolean) => Promise<void>;
   onSelectMonthFilter: (monthYm: string) => void;
@@ -31,20 +31,25 @@ interface DoorDashDashboardProps {
 
 export function DoorDashDashboard({
   overview,
-  isSyncingGmail,
-  isPollingGmail,
+  isPollingLive,
   autoPollEnabled,
   togglingTravelId,
   onToggleAutoPoll,
-  onSyncGmail,
-  onDisconnectGmail,
+  onRefreshLiveNow,
+  onDismissConfirmation,
+  onImportComplete,
   onUpdateBudget,
   onToggleTravel,
   onSelectMonthFilter,
   onFilterMerchant,
   onViewTravelLedger,
 }: DoorDashDashboardProps) {
-  const [daysBack, setDaysBack] = useState<number>(120);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [showSetupGuide, setShowSetupGuide] = useState<boolean>(false);
+  const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
+  const [pastedEmail, setPastedEmail] = useState<string>("");
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [orderListFilter, setOrderListFilter] = useState<
     "all" | "budgeted" | "travel"
   >("all");
@@ -52,13 +57,73 @@ export function DoorDashDashboard({
   const cur = dd.currentMonthSummary;
   const threeMo = dd.threeMonthSummary;
   const travel = dd.travelSummary;
-  const gmail = overview.gmailSync;
+  const inbound = overview.doordashInbound;
 
   const filteredRecentOrders = dd.recentOrders.filter((order) => {
     if (orderListFilter === "budgeted") return !order.isTravel;
     if (orderListFilter === "travel") return order.isTravel;
     return true;
   });
+
+  const handleImportFiles = async (fileList: FileList) => {
+    const files = Array.from(fileList).filter((f) => f.size > 0);
+    if (files.length === 0) return;
+    setIsImporting(true);
+    setImportError(null);
+    try {
+      const formData = new FormData();
+      for (const f of files) formData.append("files", f);
+      const res = await fetch("/api/groceries/doordash/import", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setImportError(data.error || "Failed to import DoorDash files.");
+        return;
+      }
+      if (data.overview) {
+        onImportComplete(
+          String(data.summary || "Import complete."),
+          data.overview as GroceryAnalyticsOverview
+        );
+      }
+    } catch {
+      setImportError("Network error while importing DoorDash files.");
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleImportPasted = async () => {
+    if (!pastedEmail.trim()) return;
+    setIsImporting(true);
+    setImportError(null);
+    try {
+      const res = await fetch("/api/groceries/doordash/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emailText: pastedEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setImportError(data.error || "Failed to parse pasted DoorDash email.");
+        return;
+      }
+      setPastedEmail("");
+      setShowPasteBox(false);
+      if (data.overview) {
+        onImportComplete(
+          String(data.summary || "Import complete."),
+          data.overview as GroceryAnalyticsOverview
+        );
+      }
+    } catch {
+      setImportError("Network error while importing pasted email.");
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const maxWeekdaySpend = Math.max(
     1,
@@ -93,111 +158,216 @@ export function DoorDashDashboard({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Gmail Sync Command Bar */}
-      <section className="fui-zone flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
-            <span
-              className={`h-2 w-2 ${
-                gmail.connected ? "bg-[#3cc9e8]" : "bg-[#ed6748]"
-              }`}
-            />
-            <span className="font-semibold tracking-[0.18em] text-[#ddf4f9]">
-              GMAIL RECEIPT SYNC // DOORDASH
-            </span>
-            <span
-              className={`border px-2 py-0.5 text-[9px] tracking-[0.14em] ${
-                gmail.connected
-                  ? "border-[#3cc9e8]/55 bg-[#3cc9e8]/12 text-[#4bd0ec]"
-                  : "border-[#ed6748]/55 bg-[#ed6748]/12 text-[#ff9379]"
-              }`}
-            >
-              {gmail.connected
-                ? `CONNECTED · ${gmail.email}`
-                : "NOT CONNECTED"}
-            </span>
-          </div>
-          <p className="font-mono text-[10px] text-[#6d848c]">
-            {gmail.lastSyncSummary
-              ? `${gmail.lastSyncSummary}${
-                  gmail.lastSyncedAt
-                    ? ` (${new Date(gmail.lastSyncedAt).toLocaleString()})`
-                    : ""
-                }`
-              : gmail.connected
-                ? "Ready to scan DoorDash receipt emails (from:doordash.com) with automatic deduplication."
-                : "Connect read-only Gmail access on your Google account to automatically import DoorDash orders, fees, and tips."}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {gmail.connected ? (
-            <>
-              <button
-                type="button"
-                onClick={onToggleAutoPoll}
-                className={`flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] transition-colors ${
-                  autoPollEnabled
-                    ? "border-[#3cc9e8]/55 bg-[#3cc9e8]/12 text-[#4bd0ec]"
-                    : "border-[#3cc9e8]/25 text-[#6d848c] hover:text-[#ddf4f9]"
+      {/* Gmail Auto-Forward Webhook + Backfill Command Bar */}
+      <section className="fui-zone flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+              <span
+                className={`h-2 w-2 ${
+                  inbound.webhookConfigured ? "bg-[#3cc9e8]" : "bg-[#ed6748]"
                 }`}
-                title="Toggle 30-second live Gmail check while viewing this page"
+              />
+              <span className="font-semibold tracking-[0.18em] text-[#ddf4f9]">
+                GMAIL AUTO-FORWARD WEBHOOK // DOORDASH
+              </span>
+              <span
+                className={`border px-2 py-0.5 text-[9px] tracking-[0.14em] ${
+                  inbound.webhookConfigured
+                    ? "border-[#3cc9e8]/55 bg-[#3cc9e8]/12 text-[#4bd0ec]"
+                    : "border-[#ed6748]/55 bg-[#ed6748]/12 text-[#ff9379]"
+                }`}
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    autoPollEnabled
-                      ? "bg-[#3cc9e8] animate-fui-pulse"
-                      : "bg-[#4a5f66]"
-                  }`}
-                />
-                <span>
-                  {isPollingGmail
-                    ? "POLLING..."
-                    : autoPollEnabled
-                      ? "AUTO 30S: ON"
-                      : "AUTO 30S: OFF"}
-                </span>
-              </button>
+                {inbound.webhookConfigured
+                  ? "WEBHOOK READY · APP-SAFE"
+                  : "WEBHOOK SECRET NOT SET"}
+              </span>
+            </div>
+            <p className="font-mono text-[10px] text-[#6d848c]">
+              {inbound.lastSummary
+                ? `${inbound.lastSummary}${
+                    inbound.lastReceivedAt
+                      ? ` (${new Date(inbound.lastReceivedAt).toLocaleString()})`
+                      : ""
+                  }`
+                : "Auto-forward DoorDash receipts from Gmail (compatible with Google Advanced Protection) — new orders register in real time."}
+            </p>
+          </div>
 
-              <select
-                value={daysBack}
-                onChange={(e) => setDaysBack(Number(e.target.value))}
-                disabled={isSyncingGmail}
-                className="border border-[#3cc9e8]/30 bg-[#06090c] px-2.5 py-1.5 font-mono text-[10px] text-[#ddf4f9] focus:border-[#3cc9e8] focus:outline-none"
-                aria-label="Gmail sync lookback window"
-              >
-                <option value={30}>LAST 30 DAYS</option>
-                <option value={120}>LAST 120 DAYS (3+ MO)</option>
-                <option value={365}>LAST 365 DAYS</option>
-              </select>
-
-              <button
-                type="button"
-                disabled={isSyncingGmail}
-                onClick={() => void onSyncGmail(daysBack)}
-                className="fui-chamfer border border-[#3cc9e8] bg-[#3cc9e8]/18 px-4 py-1.5 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#e4f6fa] hover:bg-[#3cc9e8] hover:text-[#05080a] disabled:opacity-50"
-              >
-                {isSyncingGmail ? "SYNCING GMAIL..." : "SYNC DOORDASH NOW →"}
-              </button>
-
-              <button
-                type="button"
-                disabled={isSyncingGmail}
-                onClick={() => void onDisconnectGmail()}
-                className="border border-[#ed6748]/40 px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] text-[#ed6748] hover:bg-[#ed6748] hover:text-[#05080a] disabled:opacity-50"
-              >
-                DISCONNECT
-              </button>
-            </>
-          ) : (
-            <a
-              href="/api/auth/google?gmail_sync=1&next=/groceries"
-              className="fui-chamfer border border-[#3cc9e8] bg-[#3cc9e8]/18 px-4 py-1.5 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#e4f6fa] hover:bg-[#3cc9e8] hover:text-[#05080a]"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleAutoPoll}
+              className={`flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] transition-colors ${
+                autoPollEnabled
+                  ? "border-[#3cc9e8]/55 bg-[#3cc9e8]/12 text-[#4bd0ec]"
+                  : "border-[#3cc9e8]/25 text-[#6d848c] hover:text-[#ddf4f9]"
+              }`}
+              title="Automatically refreshes DoorDash telemetry every 30s while viewing this page"
             >
-              CONNECT GMAIL (READ-ONLY) →
-            </a>
-          )}
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  autoPollEnabled
+                    ? "bg-[#3cc9e8] animate-fui-pulse"
+                    : "bg-[#4a5f66]"
+                }`}
+              />
+              <span>
+                {isPollingLive
+                  ? "REFRESHING..."
+                  : autoPollEnabled
+                    ? "LIVE 30S: ON"
+                    : "LIVE 30S: OFF"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isPollingLive}
+              onClick={() => void onRefreshLiveNow()}
+              className="border border-[#3cc9e8]/35 px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] text-[#8ba5ad] hover:border-[#3cc9e8] hover:text-[#ddf4f9] disabled:opacity-50"
+            >
+              CHECK NOW
+            </button>
+
+            <input
+              ref={importInputRef}
+              type="file"
+              multiple
+              accept=".mbox,.eml,.csv,text/plain,message/rfc822"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  void handleImportFiles(e.target.files);
+                }
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => importInputRef.current?.click()}
+              className="fui-chamfer border border-[#3cc9e8] bg-[#3cc9e8]/18 px-3.5 py-1.5 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#e4f6fa] hover:bg-[#3cc9e8] hover:text-[#05080a] disabled:opacity-50"
+            >
+              {isImporting
+                ? "IMPORTING..."
+                : "IMPORT .MBOX / .EML / .CSV →"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPasteBox((v) => !v)}
+              className="border border-[#3cc9e8]/35 px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] text-[#4bd0ec] hover:bg-[#3cc9e8] hover:text-[#05080a]"
+            >
+              PASTE EMAIL
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSetupGuide((v) => !v)}
+              className="border border-[#3cc9e8]/35 px-2.5 py-1.5 font-mono text-[9px] tracking-[0.14em] text-[#8ba5ad] hover:border-[#3cc9e8] hover:text-[#ddf4f9]"
+            >
+              {showSetupGuide ? "HIDE SETUP" : "FORWARDING SETUP"}
+            </button>
+          </div>
         </div>
+
+        {/* Captured Gmail Forwarding Confirmation Link (1-Click Verify!) */}
+        {inbound.pendingConfirmation && (
+          <div className="flex flex-col gap-2 border border-[#3cc9e8] bg-[#3cc9e8]/14 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="font-mono text-[10px] text-[#e4f6fa]">
+              <div className="font-semibold tracking-[0.14em] text-[#4bd0ec]">
+                GMAIL FORWARDING CONFIRMATION RECEIVED
+              </div>
+              <div className="mt-0.5 text-[#c8dce2]">
+                {inbound.pendingConfirmation.confirmationCode
+                  ? `Confirmation Code: ${inbound.pendingConfirmation.confirmationCode}`
+                  : inbound.pendingConfirmation.subject}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {inbound.pendingConfirmation.confirmationUrl && (
+                <a
+                  href={inbound.pendingConfirmation.confirmationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="fui-chamfer border border-[#3cc9e8] bg-[#3cc9e8] px-3 py-1 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#05080a]"
+                >
+                  CONFIRM GMAIL FORWARDING ↗
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => void onDismissConfirmation()}
+                className="border border-[#3cc9e8]/45 px-2.5 py-1 font-mono text-[9px] text-[#ddf4f9] hover:bg-[#3cc9e8]/20"
+              >
+                DISMISS
+              </button>
+            </div>
+          </div>
+        )}
+
+        {importError && (
+          <div className="border border-[#ed6748]/65 bg-[#ed6748]/12 px-3 py-2 font-mono text-[10px] text-[#ff9379]">
+            {importError}
+          </div>
+        )}
+
+        {showPasteBox && (
+          <div className="flex flex-col gap-2 border-t border-[#3cc9e8]/14 pt-3">
+            <textarea
+              rows={6}
+              value={pastedEmail}
+              onChange={(e) => setPastedEmail(e.target.value)}
+              placeholder="Paste a DoorDash order confirmation email body here..."
+              className="w-full border border-[#3cc9e8]/30 bg-[#06090c] p-2.5 font-mono text-xs text-[#ddf4f9] placeholder:text-[#4c6168] focus:border-[#3cc9e8] focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPasteBox(false)}
+                className="border border-[#3cc9e8]/25 px-3 py-1 font-mono text-[9px] text-[#6d848c]"
+              >
+                CANCEL
+              </button>
+              <button
+                type="button"
+                disabled={isImporting || !pastedEmail.trim()}
+                onClick={() => void handleImportPasted()}
+                className="border border-[#3cc9e8] bg-[#3cc9e8]/18 px-3.5 py-1 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#e4f6fa] hover:bg-[#3cc9e8] hover:text-[#05080a] disabled:opacity-50"
+              >
+                {isImporting ? "PARSING..." : "IMPORT ORDER →"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showSetupGuide && (
+          <div className="space-y-2 border-t border-[#3cc9e8]/14 pt-3 font-mono text-[10px] text-[#8ba5ad]">
+            <div className="text-[#ddf4f9]">
+              HOW REAL-TIME GMAIL AUTO-FORWARD WORKS (ADVANCED PROTECTION SAFE):
+            </div>
+            <div>
+              1. Inbound Webhook URL:{" "}
+              <span className="text-[#4bd0ec]">
+                https://allicinlabs.com/api/groceries/doordash/inbound?token=&lt;DOORDASH_INBOUND_SECRET&gt;
+              </span>
+            </div>
+            <div>
+              2. Connect your inbound email router (Postmark Inbound, Resend Inbound, or Cloudflare Email Worker) to POST incoming emails to the URL above.
+            </div>
+            <div>
+              3. In Gmail → Settings → Forwarding → add your inbound address. The Google verification link will appear automatically right above this box so you can confirm in 1 click, then add a Gmail filter for{" "}
+              <span className="text-[#ddf4f9]">from:doordash.com</span> → Forward.
+            </div>
+            <div>
+              4. To backfill your past 3 months immediately: in Gmail label{" "}
+              <span className="text-[#ddf4f9]">from:doordash.com</span> as{" "}
+              <span className="text-[#ddf4f9]">DoorDash</span>, export only that label in Google Takeout (`.mbox`), and drop it into{" "}
+              <span className="text-[#4bd0ec]">IMPORT .MBOX / .EML / .CSV</span> above.
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 6-Card DoorDash KPI Telemetry Strip */}

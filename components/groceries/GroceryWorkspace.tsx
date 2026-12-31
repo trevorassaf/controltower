@@ -71,15 +71,17 @@ export function GroceryWorkspace({
     null
   );
   const [isDemoBusy, setIsDemoBusy] = useState<boolean>(false);
-  const [isSyncingGmail, setIsSyncingGmail] = useState<boolean>(false);
   const [autoPollEnabled, setAutoPollEnabled] = useState<boolean>(true);
-  const [isPollingGmail, setIsPollingGmail] = useState<boolean>(false);
+  const [isPollingLive, setIsPollingLive] = useState<boolean>(false);
   const [togglingTravelId, setTogglingTravelId] = useState<number | null>(null);
   const lastPollAtRef = useRef<number>(0);
   const isPollingRef = useRef<boolean>(false);
+  const prevDoordashCountRef = useRef<number>(
+    initialOverview.doordash.totalOrdersCount
+  );
   const [statusNotice, setStatusNotice] = useState<string | null>(
     gmailConnectedJustNow
-      ? "Gmail connected (read-only). Auto-sync is live (30s active check + 2h background sync) — running initial DoorDash import..."
+      ? "Gmail connected. Live auto-refresh is active."
       : null
   );
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -102,7 +104,7 @@ export function GroceryWorkspace({
     return () => clearInterval(timer);
   }, [overview.timezone]);
 
-  const runSilentDoorDashPoll = useCallback(async () => {
+  const runLiveOverviewRefresh = useCallback(async () => {
     if (isPollingRef.current) return;
     if (
       typeof document !== "undefined" &&
@@ -112,56 +114,39 @@ export function GroceryWorkspace({
     }
     isPollingRef.current = true;
     lastPollAtRef.current = Date.now();
-    setIsPollingGmail(true);
+    setIsPollingLive(true);
     try {
-      const res = await fetch("/api/groceries/doordash/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "poll", daysBack: 7, maxMessages: 20 }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 401 || data.authError) {
-          setAutoPollEnabled(false);
-          setBannerError(
-            data.error ||
-              "Gmail auto-sync paused — please reconnect Gmail in the DoorDash tab."
-          );
-        }
-        return;
-      }
-      if (data.changed && data.overview) {
-        setOverview(data.overview as GroceryAnalyticsOverview);
+      const res = await fetch("/api/groceries/overview", { cache: "no-store" });
+      if (!res.ok) return;
+      const next = (await res.json()) as GroceryAnalyticsOverview;
+      const prevCount = prevDoordashCountRef.current;
+      const nextCount = next.doordash.totalOrdersCount;
+      prevDoordashCountRef.current = nextCount;
+      setOverview(next);
+      if (nextCount > prevCount) {
         setReceipts([]);
-        const count = Number(data.result?.importedCount ?? 0);
-        if (count > 0) {
-          setStatusNotice(
-            `LIVE GMAIL SYNC: Imported ${count} new DoorDash ${
-              count === 1 ? "order" : "orders"
-            } automatically.`
-          );
-        }
-      } else if (data.gmailSync) {
-        setOverview((prev) => ({
-          ...prev,
-          gmailSync: data.gmailSync,
-        }));
+        const delta = nextCount - prevCount;
+        setStatusNotice(
+          `LIVE SYNC: Received ${delta} new DoorDash ${
+            delta === 1 ? "order" : "orders"
+          } via auto-forward.`
+        );
       }
     } catch {
       // Transient network hiccup; retry on next 30s tick
     } finally {
       isPollingRef.current = false;
-      setIsPollingGmail(false);
+      setIsPollingLive(false);
     }
   }, []);
 
-  // Automatically poll Gmail for new DoorDash receipts every 30s while actively viewing /groceries
+  // Automatically check for new inbound DoorDash orders every 30s while actively viewing /groceries
   useEffect(() => {
-    if (!overview.gmailSync.connected || !autoPollEnabled) return;
+    if (!autoPollEnabled) return;
 
     const POLL_INTERVAL_MS = 30_000;
     const interval = setInterval(() => {
-      void runSilentDoorDashPoll();
+      void runLiveOverviewRefresh();
     }, POLL_INTERVAL_MS);
 
     const handleVisibilityChange = () => {
@@ -169,7 +154,7 @@ export function GroceryWorkspace({
         document.visibilityState === "visible" &&
         Date.now() - lastPollAtRef.current >= POLL_INTERVAL_MS
       ) {
-        void runSilentDoorDashPoll();
+        void runLiveOverviewRefresh();
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -178,7 +163,12 @@ export function GroceryWorkspace({
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [autoPollEnabled, overview.gmailSync.connected, runSilentDoorDashPoll]);
+  }, [autoPollEnabled, runLiveOverviewRefresh]);
+
+  useEffect(() => {
+    if (!gmailConnectedJustNow) return;
+    window.history.replaceState({}, "", "/groceries");
+  }, [gmailConnectedJustNow]);
 
   const refreshReceipts = useCallback(async () => {
     setIsLoadingReceipts(true);
@@ -245,67 +235,26 @@ export function GroceryWorkspace({
     );
   }, []);
 
-  const handleSyncDoorDashGmail = useCallback(
-    async (daysBack: number) => {
-      if (isSyncingGmail) return;
-      setIsSyncingGmail(true);
-      setBannerError(null);
-      try {
-        const res = await fetch("/api/groceries/doordash/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ daysBack }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setBannerError(data.error || "DoorDash Gmail sync failed.");
-          return;
-        }
-        if (data.overview) {
-          setOverview(data.overview as GroceryAnalyticsOverview);
-        }
-        setReceipts([]);
-        if (data.result?.summary) {
-          setStatusNotice(String(data.result.summary));
-        }
-      } catch {
-        setBannerError("Network error while syncing DoorDash from Gmail.");
-      } finally {
-        setIsSyncingGmail(false);
-      }
-    },
-    [isSyncingGmail]
-  );
-
-  // Run an initial 120-day sync automatically right after connecting Gmail
-  const didInitialConnectSyncRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (!gmailConnectedJustNow || didInitialConnectSyncRef.current) return;
-    didInitialConnectSyncRef.current = true;
-    window.history.replaceState({}, "", "/groceries");
-    if (!overview.gmailSync.connected) return;
-    const timer = setTimeout(() => {
-      void handleSyncDoorDashGmail(120);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [gmailConnectedJustNow, handleSyncDoorDashGmail, overview.gmailSync.connected]);
-
-  const handleDisconnectGmail = useCallback(async () => {
-    setIsSyncingGmail(true);
-    setBannerError(null);
-    try {
-      const res = await fetch("/api/groceries/doordash/sync", {
-        method: "DELETE",
-      });
-      const data = await res.json();
-      if (res.ok && data.overview) {
-        setOverview(data.overview as GroceryAnalyticsOverview);
-        setStatusNotice("Disconnected Gmail sync token.");
-      }
-    } finally {
-      setIsSyncingGmail(false);
-    }
+  const handleDismissForwardingConfirmation = useCallback(async () => {
+    await fetch("/api/groceries/doordash/inbound", { method: "DELETE" });
+    setOverview((prev) => ({
+      ...prev,
+      doordashInbound: {
+        ...prev.doordashInbound,
+        pendingConfirmation: null,
+      },
+    }));
   }, []);
+
+  const handleDoorDashImportComplete = useCallback(
+    (summary: string, nextOverview: GroceryAnalyticsOverview) => {
+      prevDoordashCountRef.current = nextOverview.doordash.totalOrdersCount;
+      setOverview(nextOverview);
+      setReceipts([]);
+      setStatusNotice(summary);
+    },
+    []
+  );
 
   const handleLoadDemo = useCallback(async () => {
     if (isDemoBusy) return;
@@ -597,36 +546,32 @@ export function GroceryWorkspace({
                 {overview.totalReceiptsCount + overview.doordash.totalOrdersCount}
               </span>
             </span>
-            {overview.gmailSync.connected && (
-              <>
-                <span className="text-[#3cc9e8]/30">|</span>
-                <button
-                  type="button"
-                  onClick={() => setAutoPollEnabled((prev) => !prev)}
-                  className={`flex items-center gap-1.5 border px-2 py-0.5 text-[9px] tracking-[0.14em] transition-colors ${
-                    autoPollEnabled
-                      ? "border-[#3cc9e8]/45 bg-[#3cc9e8]/10 text-[#4bd0ec]"
-                      : "border-[#3cc9e8]/20 text-[#5e747c] hover:text-[#a8c4c9]"
-                  }`}
-                  title="Automatically checks Gmail for new DoorDash emails every 30s while this tab is active (plus 2h server background sync)"
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      autoPollEnabled
-                        ? "bg-[#3cc9e8] animate-fui-pulse"
-                        : "bg-[#4a5f66]"
-                    }`}
-                  />
-                  <span>
-                    {isPollingGmail
-                      ? "CHECKING GMAIL..."
-                      : autoPollEnabled
-                        ? "LIVE GMAIL 30S"
-                        : "GMAIL POLL PAUSED"}
-                  </span>
-                </button>
-              </>
-            )}
+            <span className="text-[#3cc9e8]/30">|</span>
+            <button
+              type="button"
+              onClick={() => setAutoPollEnabled((prev) => !prev)}
+              className={`flex items-center gap-1.5 border px-2 py-0.5 text-[9px] tracking-[0.14em] transition-colors ${
+                autoPollEnabled
+                  ? "border-[#3cc9e8]/45 bg-[#3cc9e8]/10 text-[#4bd0ec]"
+                  : "border-[#3cc9e8]/20 text-[#5e747c] hover:text-[#a8c4c9]"
+              }`}
+              title="Automatically checks for newly forwarded DoorDash orders every 30s while this tab is active"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  autoPollEnabled
+                    ? "bg-[#3cc9e8] animate-fui-pulse"
+                    : "bg-[#4a5f66]"
+                }`}
+              />
+              <span>
+                {isPollingLive
+                  ? "REFRESHING..."
+                  : autoPollEnabled
+                    ? "LIVE 30S"
+                    : "LIVE PAUSED"}
+              </span>
+            </button>
             {overview.hasDemoData && (
               <>
                 <span className="text-[#3cc9e8]/30">|</span>
@@ -842,13 +787,13 @@ export function GroceryWorkspace({
           {activeTab === "doordash" && (
             <DoorDashDashboard
               overview={overview}
-              isSyncingGmail={isSyncingGmail}
-              isPollingGmail={isPollingGmail}
+              isPollingLive={isPollingLive}
               autoPollEnabled={autoPollEnabled}
               togglingTravelId={togglingTravelId}
               onToggleAutoPoll={() => setAutoPollEnabled((prev) => !prev)}
-              onSyncGmail={handleSyncDoorDashGmail}
-              onDisconnectGmail={handleDisconnectGmail}
+              onRefreshLiveNow={runLiveOverviewRefresh}
+              onDismissConfirmation={handleDismissForwardingConfirmation}
+              onImportComplete={handleDoorDashImportComplete}
               onUpdateBudget={handleUpdateDoorDashBudget}
               onToggleTravel={handleToggleTravel}
               onSelectMonthFilter={(ym) => {
