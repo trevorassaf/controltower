@@ -58,7 +58,7 @@ export function SpendingTrendsPanel({
     setLoadingKey(key);
     try {
       const res = await fetch(
-        `/api/groceries/receipts?month=${encodeURIComponent(
+        `/api/groceries/receipts?channel=grocery&travel=exclude&month=${encodeURIComponent(
           overview.currentMonth
         )}&category=${encodeURIComponent(category)}&limit=300`,
         { cache: "no-store" }

@@ -2,29 +2,33 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionUser } from "@/lib/auth";
 import type {
   GroceryAnalyticsOverview,
   GroceryCategory,
   GroceryReceipt,
+  PurchaseChannel,
 } from "@/lib/groceries/types";
 import { BudgetLimitChart } from "./BudgetLimitChart";
+import { DoorDashDashboard } from "./DoorDashDashboard";
 import { formatDollars, formatSignedDollars, formatWholeDollars } from "./format";
 import { ReceiptLedger } from "./ReceiptLedger";
 import { ReceiptUploadConsole } from "./ReceiptUploadConsole";
 import { SpendingTrendsPanel } from "./SpendingTrendsPanel";
 import { ThreeMonthPerformanceChart } from "./ThreeMonthPerformanceChart";
 
-type GroceryTabId = "dashboard" | "upload" | "ledger" | "trends";
+type GroceryTabId = "dashboard" | "doordash" | "upload" | "ledger" | "trends";
 
 interface GroceryWorkspaceProps {
   user: SessionUser;
   initialOverview: GroceryAnalyticsOverview;
+  gmailConnectedJustNow?: boolean;
 }
 
 const GROCERY_TABS: Array<{ id: GroceryTabId; label: string; accent?: "red" }> = [
-  { id: "dashboard", label: "BUDGET TELEMETRY" },
+  { id: "dashboard", label: "GROCERIES" },
+  { id: "doordash", label: "DOORDASH" },
   { id: "upload", label: "UPLOAD RECEIPTS", accent: "red" },
   { id: "ledger", label: "RECEIPT LEDGER" },
   { id: "trends", label: "BUYING TRENDS" },
@@ -42,13 +46,22 @@ function getInitials(name: string, email: string): string {
 export function GroceryWorkspace({
   user,
   initialOverview,
+  gmailConnectedJustNow = false,
 }: GroceryWorkspaceProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<GroceryTabId>("dashboard");
+  const [activeTab, setActiveTab] = useState<GroceryTabId>(
+    gmailConnectedJustNow ? "doordash" : "dashboard"
+  );
   const [overview, setOverview] =
     useState<GroceryAnalyticsOverview>(initialOverview);
   const [receipts, setReceipts] = useState<GroceryReceipt[]>([]);
   const [isLoadingReceipts, setIsLoadingReceipts] = useState<boolean>(false);
+  const [channelFilter, setChannelFilter] = useState<PurchaseChannel | "all">(
+    "all"
+  );
+  const [travelFilter, setTravelFilter] = useState<
+    "all" | "budgeted" | "travel"
+  >("all");
   const [monthFilter, setMonthFilter] = useState<string>("");
   const [storeFilter, setStoreFilter] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<GroceryCategory | "all">(
@@ -58,7 +71,17 @@ export function GroceryWorkspace({
     null
   );
   const [isDemoBusy, setIsDemoBusy] = useState<boolean>(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [isSyncingGmail, setIsSyncingGmail] = useState<boolean>(false);
+  const [autoPollEnabled, setAutoPollEnabled] = useState<boolean>(true);
+  const [isPollingGmail, setIsPollingGmail] = useState<boolean>(false);
+  const [togglingTravelId, setTogglingTravelId] = useState<number | null>(null);
+  const lastPollAtRef = useRef<number>(0);
+  const isPollingRef = useRef<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(
+    gmailConnectedJustNow
+      ? "Gmail connected (read-only). Auto-sync is live (30s active check + 2h background sync) — running initial DoorDash import..."
+      : null
+  );
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState<boolean>(false);
   const [clockText, setClockText] = useState<string>("--:--:-- PT");
@@ -78,6 +101,84 @@ export function GroceryWorkspace({
     const timer = setInterval(updateClock, 1000);
     return () => clearInterval(timer);
   }, [overview.timezone]);
+
+  const runSilentDoorDashPoll = useCallback(async () => {
+    if (isPollingRef.current) return;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    ) {
+      return;
+    }
+    isPollingRef.current = true;
+    lastPollAtRef.current = Date.now();
+    setIsPollingGmail(true);
+    try {
+      const res = await fetch("/api/groceries/doordash/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "poll", daysBack: 7, maxMessages: 20 }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 401 || data.authError) {
+          setAutoPollEnabled(false);
+          setBannerError(
+            data.error ||
+              "Gmail auto-sync paused — please reconnect Gmail in the DoorDash tab."
+          );
+        }
+        return;
+      }
+      if (data.changed && data.overview) {
+        setOverview(data.overview as GroceryAnalyticsOverview);
+        setReceipts([]);
+        const count = Number(data.result?.importedCount ?? 0);
+        if (count > 0) {
+          setStatusNotice(
+            `LIVE GMAIL SYNC: Imported ${count} new DoorDash ${
+              count === 1 ? "order" : "orders"
+            } automatically.`
+          );
+        }
+      } else if (data.gmailSync) {
+        setOverview((prev) => ({
+          ...prev,
+          gmailSync: data.gmailSync,
+        }));
+      }
+    } catch {
+      // Transient network hiccup; retry on next 30s tick
+    } finally {
+      isPollingRef.current = false;
+      setIsPollingGmail(false);
+    }
+  }, []);
+
+  // Automatically poll Gmail for new DoorDash receipts every 30s while actively viewing /groceries
+  useEffect(() => {
+    if (!overview.gmailSync.connected || !autoPollEnabled) return;
+
+    const POLL_INTERVAL_MS = 30_000;
+    const interval = setInterval(() => {
+      void runSilentDoorDashPoll();
+    }, POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastPollAtRef.current >= POLL_INTERVAL_MS
+      ) {
+        void runSilentDoorDashPoll();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [autoPollEnabled, overview.gmailSync.connected, runSilentDoorDashPoll]);
 
   const refreshReceipts = useCallback(async () => {
     setIsLoadingReceipts(true);
@@ -122,6 +223,88 @@ export function GroceryWorkspace({
         data.monthlyBudgetCents as number
       )}.`
     );
+  }, []);
+
+  const handleUpdateDoorDashBudget = useCallback(async (dollars: number) => {
+    setBannerError(null);
+    const res = await fetch("/api/groceries/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ doordashBudgetDollars: dollars }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setBannerError(data.error || "Failed to update DoorDash budget.");
+      return;
+    }
+    setOverview(data.overview as GroceryAnalyticsOverview);
+    setStatusNotice(
+      `Monthly DoorDash budget ceiling updated to ${formatWholeDollars(
+        data.doordashBudgetCents as number
+      )}.`
+    );
+  }, []);
+
+  const handleSyncDoorDashGmail = useCallback(
+    async (daysBack: number) => {
+      if (isSyncingGmail) return;
+      setIsSyncingGmail(true);
+      setBannerError(null);
+      try {
+        const res = await fetch("/api/groceries/doordash/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ daysBack }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setBannerError(data.error || "DoorDash Gmail sync failed.");
+          return;
+        }
+        if (data.overview) {
+          setOverview(data.overview as GroceryAnalyticsOverview);
+        }
+        setReceipts([]);
+        if (data.result?.summary) {
+          setStatusNotice(String(data.result.summary));
+        }
+      } catch {
+        setBannerError("Network error while syncing DoorDash from Gmail.");
+      } finally {
+        setIsSyncingGmail(false);
+      }
+    },
+    [isSyncingGmail]
+  );
+
+  // Run an initial 120-day sync automatically right after connecting Gmail
+  const didInitialConnectSyncRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!gmailConnectedJustNow || didInitialConnectSyncRef.current) return;
+    didInitialConnectSyncRef.current = true;
+    window.history.replaceState({}, "", "/groceries");
+    if (!overview.gmailSync.connected) return;
+    const timer = setTimeout(() => {
+      void handleSyncDoorDashGmail(120);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [gmailConnectedJustNow, handleSyncDoorDashGmail, overview.gmailSync.connected]);
+
+  const handleDisconnectGmail = useCallback(async () => {
+    setIsSyncingGmail(true);
+    setBannerError(null);
+    try {
+      const res = await fetch("/api/groceries/doordash/sync", {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (res.ok && data.overview) {
+        setOverview(data.overview as GroceryAnalyticsOverview);
+        setStatusNotice("Disconnected Gmail sync token.");
+      }
+    } finally {
+      setIsSyncingGmail(false);
+    }
   }, []);
 
   const handleLoadDemo = useCallback(async () => {
@@ -199,6 +382,44 @@ export function GroceryWorkspace({
             totalCents
           )} (${totalItems} items) to SQLite ledger.`
         );
+      }
+    },
+    []
+  );
+
+  const handleToggleTravel = useCallback(
+    async (id: number, nextIsTravel: boolean) => {
+      setTogglingTravelId(id);
+      setBannerError(null);
+      try {
+        const res = await fetch(`/api/groceries/receipts/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isTravel: nextIsTravel }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setBannerError(data.error || "Failed to update travel status.");
+          return;
+        }
+        if (data.overview) {
+          setOverview(data.overview as GroceryAnalyticsOverview);
+        }
+        if (data.receipt) {
+          const updated = data.receipt as GroceryReceipt;
+          setReceipts((prev) =>
+            prev.map((r) => (r.id === updated.id ? updated : r))
+          );
+          setStatusNotice(
+            nextIsTravel
+              ? `Marked ${updated.storeName} (${updated.purchaseDate}) as a Travel purchase — excluded from monthly budget.`
+              : `Moved ${updated.storeName} (${updated.purchaseDate}) back into your monthly budget.`
+          );
+        }
+      } catch {
+        setBannerError("Network error updating travel purchase flag.");
+      } finally {
+        setTogglingTravelId(null);
       }
     },
     []
@@ -331,20 +552,81 @@ export function GroceryWorkspace({
           </div>
         </header>
 
-        {/* Action & Demo Telemetry Strip */}
+        {/* Action & Dual-Budget Telemetry Strip */}
         <section className="fui-zone mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-3 font-mono text-[10px]">
-            <span className="text-[#6d848c]">
-              DB RECORDS:{" "}
-              <span className="text-[#ddf4f9]">{overview.totalReceiptsCount}</span>
-            </span>
-            <span className="text-[#3cc9e8]/30">|</span>
-            <span className="text-[#6d848c]">
-              MONTHLY CEILING:{" "}
-              <span className="chroma-teal">
+            <button
+              type="button"
+              onClick={() => handleSelectTab("dashboard")}
+              className="text-[#6d848c] hover:text-[#ddf4f9]"
+            >
+              GROCERIES:{" "}
+              <span
+                className={
+                  cur.overageCents > 0 ? "text-[#ed6748]" : "chroma-teal"
+                }
+              >
+                {formatWholeDollars(cur.spendCents)} /{" "}
                 {formatWholeDollars(overview.monthlyBudgetCents)}
               </span>
+            </button>
+            <span className="text-[#3cc9e8]/30">|</span>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("doordash")}
+              className="text-[#6d848c] hover:text-[#ddf4f9]"
+            >
+              DOORDASH:{" "}
+              <span
+                className={
+                  overview.doordash.currentMonthSummary.overageCents > 0
+                    ? "text-[#ed6748]"
+                    : "chroma-teal"
+                }
+              >
+                {formatWholeDollars(
+                  overview.doordash.currentMonthSummary.spendCents
+                )}{" "}
+                / {formatWholeDollars(overview.doordash.monthlyBudgetCents)}
+              </span>
+            </button>
+            <span className="text-[#3cc9e8]/30">|</span>
+            <span className="text-[#6d848c]">
+              RECORDS:{" "}
+              <span className="text-[#ddf4f9]">
+                {overview.totalReceiptsCount + overview.doordash.totalOrdersCount}
+              </span>
             </span>
+            {overview.gmailSync.connected && (
+              <>
+                <span className="text-[#3cc9e8]/30">|</span>
+                <button
+                  type="button"
+                  onClick={() => setAutoPollEnabled((prev) => !prev)}
+                  className={`flex items-center gap-1.5 border px-2 py-0.5 text-[9px] tracking-[0.14em] transition-colors ${
+                    autoPollEnabled
+                      ? "border-[#3cc9e8]/45 bg-[#3cc9e8]/10 text-[#4bd0ec]"
+                      : "border-[#3cc9e8]/20 text-[#5e747c] hover:text-[#a8c4c9]"
+                  }`}
+                  title="Automatically checks Gmail for new DoorDash emails every 30s while this tab is active (plus 2h server background sync)"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      autoPollEnabled
+                        ? "bg-[#3cc9e8] animate-fui-pulse"
+                        : "bg-[#4a5f66]"
+                    }`}
+                  />
+                  <span>
+                    {isPollingGmail
+                      ? "CHECKING GMAIL..."
+                      : autoPollEnabled
+                        ? "LIVE GMAIL 30S"
+                        : "GMAIL POLL PAUSED"}
+                  </span>
+                </button>
+              </>
+            )}
             {overview.hasDemoData && (
               <>
                 <span className="text-[#3cc9e8]/30">|</span>
@@ -528,6 +810,7 @@ export function GroceryWorkspace({
                 <ThreeMonthPerformanceChart
                   overview={overview}
                   onSelectMonthFilter={(ym) => {
+                    setChannelFilter("grocery");
                     setMonthFilter(ym);
                     setActiveTab("ledger");
                     if (receipts.length === 0) void refreshReceipts();
@@ -539,11 +822,13 @@ export function GroceryWorkspace({
               <SpendingTrendsPanel
                 overview={overview}
                 onFilterStore={(store) => {
+                  setChannelFilter("grocery");
                   setStoreFilter(store);
                   setActiveTab("ledger");
                   if (receipts.length === 0) void refreshReceipts();
                 }}
                 onFilterCategoryMonth={(category, monthYm) => {
+                  setChannelFilter("grocery");
                   setMonthFilter(monthYm);
                   setStoreFilter("");
                   setCategoryFilter(category);
@@ -552,6 +837,48 @@ export function GroceryWorkspace({
                 }}
               />
             </>
+          )}
+
+          {activeTab === "doordash" && (
+            <DoorDashDashboard
+              overview={overview}
+              isSyncingGmail={isSyncingGmail}
+              isPollingGmail={isPollingGmail}
+              autoPollEnabled={autoPollEnabled}
+              togglingTravelId={togglingTravelId}
+              onToggleAutoPoll={() => setAutoPollEnabled((prev) => !prev)}
+              onSyncGmail={handleSyncDoorDashGmail}
+              onDisconnectGmail={handleDisconnectGmail}
+              onUpdateBudget={handleUpdateDoorDashBudget}
+              onToggleTravel={handleToggleTravel}
+              onSelectMonthFilter={(ym) => {
+                setChannelFilter("doordash");
+                setTravelFilter("budgeted");
+                setMonthFilter(ym);
+                setStoreFilter("");
+                setCategoryFilter("all");
+                setActiveTab("ledger");
+                if (receipts.length === 0) void refreshReceipts();
+              }}
+              onFilterMerchant={(merchant) => {
+                setChannelFilter("doordash");
+                setTravelFilter("all");
+                setStoreFilter(merchant);
+                setMonthFilter("");
+                setCategoryFilter("all");
+                setActiveTab("ledger");
+                if (receipts.length === 0) void refreshReceipts();
+              }}
+              onViewTravelLedger={() => {
+                setChannelFilter("doordash");
+                setTravelFilter("travel");
+                setMonthFilter("");
+                setStoreFilter("");
+                setCategoryFilter("all");
+                setActiveTab("ledger");
+                if (receipts.length === 0) void refreshReceipts();
+              }}
+            />
           )}
 
           {activeTab === "upload" && (
@@ -569,12 +896,18 @@ export function GroceryWorkspace({
             <ReceiptLedger
               receipts={receipts}
               isLoading={isLoadingReceipts}
+              channelFilter={channelFilter}
+              travelFilter={travelFilter}
               monthFilter={monthFilter}
               storeFilter={storeFilter}
               categoryFilter={categoryFilter}
+              togglingTravelId={togglingTravelId}
+              onChangeChannelFilter={setChannelFilter}
+              onChangeTravelFilter={setTravelFilter}
               onChangeMonthFilter={setMonthFilter}
               onChangeStoreFilter={setStoreFilter}
               onChangeCategoryFilter={setCategoryFilter}
+              onToggleTravel={handleToggleTravel}
               onEditReceipt={(receipt) => {
                 setEditingReceipt(receipt);
                 setActiveTab("upload");

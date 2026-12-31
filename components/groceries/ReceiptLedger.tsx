@@ -6,18 +6,25 @@ import {
   GROCERY_CATEGORIES,
   type GroceryCategory,
   type GroceryReceipt,
+  type PurchaseChannel,
 } from "@/lib/groceries/types";
 import { buildReceiptsCsv, formatDollars } from "./format";
 
 interface ReceiptLedgerProps {
   receipts: GroceryReceipt[];
   isLoading: boolean;
+  channelFilter: PurchaseChannel | "all";
+  travelFilter: "all" | "budgeted" | "travel";
   monthFilter: string;
   storeFilter: string;
   categoryFilter: GroceryCategory | "all";
+  togglingTravelId: number | null;
+  onChangeChannelFilter: (channel: PurchaseChannel | "all") => void;
+  onChangeTravelFilter: (travel: "all" | "budgeted" | "travel") => void;
   onChangeMonthFilter: (month: string) => void;
   onChangeStoreFilter: (store: string) => void;
   onChangeCategoryFilter: (category: GroceryCategory | "all") => void;
+  onToggleTravel: (id: number, nextIsTravel: boolean) => Promise<void>;
   onEditReceipt: (receipt: GroceryReceipt) => void;
   onDeleteReceipt: (id: number) => Promise<void>;
 }
@@ -25,12 +32,18 @@ interface ReceiptLedgerProps {
 export function ReceiptLedger({
   receipts,
   isLoading,
+  channelFilter,
+  travelFilter,
   monthFilter,
   storeFilter,
   categoryFilter,
+  togglingTravelId,
+  onChangeChannelFilter,
+  onChangeTravelFilter,
   onChangeMonthFilter,
   onChangeStoreFilter,
   onChangeCategoryFilter,
+  onToggleTravel,
   onEditReceipt,
   onDeleteReceipt,
 }: ReceiptLedgerProps) {
@@ -60,6 +73,9 @@ export function ReceiptLedger({
     const q = search.trim().toLowerCase();
     const storeFilterLower = storeFilter.trim().toLowerCase();
     return receipts.filter((r) => {
+      if (channelFilter !== "all" && r.channel !== channelFilter) return false;
+      if (travelFilter === "travel" && !r.isTravel) return false;
+      if (travelFilter === "budgeted" && r.isTravel) return false;
       if (monthFilter && r.purchaseMonth !== monthFilter) return false;
       if (
         storeFilterLower &&
@@ -85,7 +101,7 @@ export function ReceiptLedger({
         )
       );
     });
-  }, [categoryFilter, monthFilter, receipts, search, storeFilter]);
+  }, [categoryFilter, channelFilter, monthFilter, receipts, search, storeFilter, travelFilter]);
 
   const selectedReceipt =
     filtered.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
@@ -119,6 +135,32 @@ export function ReceiptLedger({
       <section className="fui-zone p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={channelFilter}
+              onChange={(e) =>
+                onChangeChannelFilter(e.target.value as PurchaseChannel | "all")
+              }
+              className="border border-[#3cc9e8]/28 bg-[#06090c] px-2.5 py-1.5 font-mono text-[10px] text-[#ddf4f9] focus:border-[#3cc9e8] focus:outline-none"
+            >
+              <option value="all">ALL CHANNELS</option>
+              <option value="grocery">GROCERIES</option>
+              <option value="doordash">DOORDASH</option>
+            </select>
+
+            <select
+              value={travelFilter}
+              onChange={(e) =>
+                onChangeTravelFilter(
+                  e.target.value as "all" | "budgeted" | "travel"
+                )
+              }
+              className="border border-[#3cc9e8]/28 bg-[#06090c] px-2.5 py-1.5 font-mono text-[10px] text-[#ddf4f9] focus:border-[#3cc9e8] focus:outline-none"
+            >
+              <option value="all">BUDGETED + TRAVEL</option>
+              <option value="budgeted">BUDGETED ONLY</option>
+              <option value="travel">TRAVEL ONLY</option>
+            </select>
+
             <select
               value={monthFilter}
               onChange={(e) => onChangeMonthFilter(e.target.value)}
@@ -160,10 +202,17 @@ export function ReceiptLedger({
               ))}
             </select>
 
-            {(monthFilter || storeFilter || categoryFilter !== "all" || search) && (
+            {(channelFilter !== "all" ||
+              travelFilter !== "all" ||
+              monthFilter ||
+              storeFilter ||
+              categoryFilter !== "all" ||
+              search) && (
               <button
                 type="button"
                 onClick={() => {
+                  onChangeChannelFilter("all");
+                  onChangeTravelFilter("all");
                   onChangeMonthFilter("");
                   onChangeStoreFilter("");
                   onChangeCategoryFilter("all");
@@ -254,6 +303,16 @@ export function ReceiptLedger({
                             <span className="font-sans text-sm font-medium text-[#e4f6fa]">
                               {r.storeName}
                             </span>
+                            {r.channel === "doordash" && (
+                              <span className="border border-[#3cc9e8]/55 bg-[#3cc9e8]/12 px-1 py-0.5 font-mono text-[8px] text-[#4bd0ec]">
+                                DOORDASH
+                              </span>
+                            )}
+                            {r.isTravel && (
+                              <span className="border border-[#ddf4f9]/55 bg-[#ddf4f9]/12 px-1 py-0.5 font-mono text-[8px] text-[#ddf4f9]">
+                                TRAVEL
+                              </span>
+                            )}
                             {r.isDemo && (
                               <span className="border border-[#f59d62]/45 px-1 py-0.5 font-mono text-[8px] text-[#ffd0a6]">
                                 DEMO
@@ -314,7 +373,28 @@ export function ReceiptLedger({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={togglingTravelId === selectedReceipt.id}
+                    onClick={() =>
+                      void onToggleTravel(
+                        selectedReceipt.id,
+                        !selectedReceipt.isTravel
+                      )
+                    }
+                    className={`border px-2.5 py-1 font-mono text-[9px] tracking-[0.12em] disabled:opacity-50 ${
+                      selectedReceipt.isTravel
+                        ? "border-[#ddf4f9]/70 bg-[#ddf4f9]/15 text-[#ddf4f9] hover:border-[#3cc9e8] hover:text-[#4bd0ec]"
+                        : "border-[#3cc9e8]/35 text-[#8ba5ad] hover:border-[#ddf4f9]/65 hover:text-[#ddf4f9]"
+                    }`}
+                  >
+                    {togglingTravelId === selectedReceipt.id
+                      ? "..."
+                      : selectedReceipt.isTravel
+                        ? "TRAVEL · EXCLUDED"
+                        : "MARK TRAVEL"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => onEditReceipt(selectedReceipt)}
@@ -360,6 +440,32 @@ export function ReceiptLedger({
                   </div>
                 </div>
               </div>
+
+              {/* Optional DoorDash Fees & Tip Breakdown */}
+              {(selectedReceipt.deliveryFeeCents > 0 ||
+                selectedReceipt.serviceFeeCents > 0 ||
+                selectedReceipt.tipCents > 0) && (
+                <div className="grid grid-cols-3 gap-2 border border-[#3cc9e8]/14 bg-[#060a0e] p-2 font-mono text-[10px]">
+                  <div>
+                    <div className="text-[8px] text-[#5e747c]">DELIVERY FEE</div>
+                    <div className="text-[#c8dce2]">
+                      {formatDollars(selectedReceipt.deliveryFeeCents)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[8px] text-[#5e747c]">SERVICE FEE</div>
+                    <div className="text-[#c8dce2]">
+                      {formatDollars(selectedReceipt.serviceFeeCents)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[8px] text-[#4bd0ec]">DASHER TIP</div>
+                    <div className="text-[#ddf4f9]">
+                      {formatDollars(selectedReceipt.tipCents)}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Attached Receipt Image Thumbnail */}
               {selectedReceipt.imageFilename && (

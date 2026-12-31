@@ -11,6 +11,7 @@ import {
   timingSafeStringEqual,
   verifyOAuthTxToken,
 } from "@/lib/auth";
+import { saveGmailTokens } from "@/lib/groceries/doordash-gmail";
 import { saveGoogleDriveTokens } from "@/lib/vocab/google-sync";
 
 function redirectWithError(origin: string, errorCode: string, clearTxCookie = true) {
@@ -74,10 +75,23 @@ export async function GET(request: NextRequest) {
     });
   }
 
+  if (tx.gmailSync) {
+    saveGmailTokens({
+      accessToken: result.tokens.accessToken,
+      refreshToken: result.tokens.refreshToken,
+      expiresAt: result.tokens.expiresAt,
+      email: result.user.email,
+      scope: result.tokens.scope,
+    });
+  }
+
   const sessionToken = createSessionToken(result.user);
   const destination = new URL(tx.next || "/", origin);
   if (tx.driveSync) {
     destination.searchParams.set("drive_connected", "1");
+  }
+  if (tx.gmailSync) {
+    destination.searchParams.set("gmail_connected", "1");
   }
   const secure = shouldUseSecureCookies(origin);
 

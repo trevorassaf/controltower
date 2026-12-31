@@ -11,22 +11,33 @@ import { formatDollars, formatSignedDollars, formatWholeDollars } from "./format
 
 interface ThreeMonthPerformanceChartProps {
   overview: GroceryAnalyticsOverview;
+  channel?: "grocery" | "doordash";
   onSelectMonthFilter: (monthYm: string) => void;
 }
 
 export function ThreeMonthPerformanceChart({
   overview,
+  channel = "grocery",
   onSelectMonthFilter,
 }: ThreeMonthPerformanceChartProps) {
+  const isDoorDash = channel === "doordash";
+  const series = isDoorDash
+    ? overview.doordash.fourMonthSeries
+    : overview.fourMonthSeries;
+  const pastThree = isDoorDash
+    ? overview.doordash.pastThreeMonths
+    : overview.pastThreeMonths;
+  const budget = isDoorDash
+    ? overview.doordash.monthlyBudgetCents
+    : overview.monthlyBudgetCents;
+  const summary = isDoorDash
+    ? overview.doordash.threeMonthSummary
+    : overview.threeMonthSummary;
+
   const [chartMode, setChartMode] = useState<"budget" | "category">("budget");
   const [selectedMonthYm, setSelectedMonthYm] = useState<string>(
-    overview.pastThreeMonths[overview.pastThreeMonths.length - 1]?.month ??
-      overview.currentMonth
+    pastThree[pastThree.length - 1]?.month ?? overview.currentMonth
   );
-
-  const series = overview.fourMonthSeries; // [M-3, M-2, M-1, Current MTD]
-  const budget = overview.monthlyBudgetCents;
-  const summary = overview.threeMonthSummary;
 
   const selectedSnapshot: MonthlyBudgetSnapshot | undefined =
     series.find((m) => m.month === selectedMonthYm) ?? series[series.length - 1];
@@ -42,7 +53,8 @@ export function ThreeMonthPerformanceChart({
 
   const yMaxCents = useMemo(() => {
     const peak = Math.max(budget * 1.2, ...series.map((m) => m.spendCents * 1.15));
-    return Math.max(budget * 1.2, Math.ceil(peak / 25000) * 25000);
+    const step = budget <= 75_000 ? 10_000 : 25_000;
+    return Math.max(budget * 1.2, Math.ceil(peak / step) * step);
   }, [budget, series]);
 
   const yForCents = (cents: number) =>
@@ -73,10 +85,15 @@ export function ThreeMonthPerformanceChart({
         <div>
           <div className="flex items-center gap-2 font-mono text-[9px] tracking-[0.2em] text-[#5e747c]">
             <span className="h-1.5 w-1.5 bg-[#ed6748]" />
-            <span>CH-02 // PAST 3 MONTHS BUDGET PERFORMANCE</span>
+            <span>
+              {isDoorDash
+                ? "DD-02 // DOORDASH PAST 3 MONTHS PERFORMANCE"
+                : "CH-02 // PAST 3 MONTHS BUDGET PERFORMANCE"}
+            </span>
           </div>
           <h2 className="mt-1 font-sans text-lg font-medium tracking-[0.06em] text-[#e4f6fa]">
-            3-MONTH HISTORY VS {formatWholeDollars(budget)} TARGET
+            {isDoorDash ? "DOORDASH " : ""}3-MONTH HISTORY VS{" "}
+            {formatWholeDollars(budget)} TARGET
           </h2>
         </div>
 
@@ -409,7 +426,8 @@ export function ThreeMonthPerformanceChart({
               {selectedSnapshot.isCurrentMonth ? " (MTD)" : ""}
             </span>
             <span className="text-[#8ba5ad]">
-              {selectedSnapshot.tripCount} TRIPS · AVG{" "}
+              {selectedSnapshot.tripCount}{" "}
+              {isDoorDash ? "ORDERS" : "TRIPS"} · AVG{" "}
               {formatDollars(selectedSnapshot.avgBasketCents)}
             </span>
             <span
@@ -445,7 +463,7 @@ export function ThreeMonthPerformanceChart({
                 onClick={() => onSelectMonthFilter(selectedSnapshot.month)}
                 className="border border-[#3cc9e8]/45 px-2 py-0.5 font-mono text-[9px] tracking-[0.12em] text-[#4bd0ec] transition-colors hover:bg-[#3cc9e8] hover:text-[#05080a]"
               >
-                VIEW RECEIPTS →
+                {isDoorDash ? "VIEW ORDERS →" : "VIEW RECEIPTS →"}
               </button>
             )}
           </div>

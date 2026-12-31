@@ -10,6 +10,16 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
+    const channelParam = request.nextUrl.searchParams.get("channel") || undefined;
+    const channel =
+      channelParam === "grocery" || channelParam === "doordash"
+        ? channelParam
+        : undefined;
+    const travelParam = request.nextUrl.searchParams.get("travel") || undefined;
+    const travel =
+      travelParam === "only" || travelParam === "exclude"
+        ? travelParam
+        : undefined;
     const month = request.nextUrl.searchParams.get("month") || undefined;
     const store = request.nextUrl.searchParams.get("store") || undefined;
     const categoryParam =
@@ -23,6 +33,8 @@ export async function GET(request: NextRequest) {
       : 120;
 
     const receipts = listReceipts({
+      channel,
+      travel,
       month,
       store,
       category:

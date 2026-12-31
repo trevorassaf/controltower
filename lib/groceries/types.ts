@@ -62,8 +62,11 @@ export interface ReceiptItem extends ReceiptItemInput {
   isOrganic: boolean;
 }
 
+export type PurchaseChannel = "grocery" | "doordash";
+
 export interface GroceryReceipt {
   id: number;
+  channel: PurchaseChannel;
   storeName: string;
   normalizedStore: string;
   storeLocation: string;
@@ -73,14 +76,19 @@ export interface GroceryReceipt {
   paymentMethod: string;
   subtotalCents: number;
   taxCents: number;
+  deliveryFeeCents: number;
+  serviceFeeCents: number;
+  tipCents: number;
   discountCents: number;
   totalCents: number;
   itemCount: number;
   notes: string;
   imageFilename: string | null;
   imageMime: string | null;
-  extractionSource: "gemini" | "manual" | "demo";
+  externalId: string | null;
+  extractionSource: "gemini" | "manual" | "demo" | "gmail";
   extractionConfidence: number | null;
+  isTravel: boolean;
   isDemo: boolean;
   createdAt: string;
   updatedAt: string;
@@ -183,6 +191,72 @@ export interface WeekdayPatternRow {
   avgBasketCents: number;
 }
 
+export interface GmailSyncStatus {
+  connected: boolean;
+  email: string | null;
+  lastSyncedAt: string | null;
+  lastSyncSummary: string | null;
+}
+
+export interface DoorDashTravelSummary {
+  currentMonthSpendCents: number;
+  currentMonthOrderCount: number;
+  threeMonthSpendCents: number;
+  threeMonthOrderCount: number;
+  totalSpendCents: number;
+  totalOrderCount: number;
+  monthlyTotals: Array<{
+    month: string;
+    label: string;
+    spendCents: number;
+    orderCount: number;
+  }>;
+}
+
+export interface DoorDashAnalyticsSection {
+  monthlyBudgetCents: number;
+  totalOrdersCount: number;
+  budgetedOrdersCount: number;
+  travelSummary: DoorDashTravelSummary;
+  currentMonthSummary: {
+    spendCents: number;
+    remainingCents: number;
+    overageCents: number;
+    utilizationPct: number;
+    paceExpectedCents: number;
+    paceDeltaCents: number;
+    projectedEndOfMonthCents: number;
+    safeDailyAllowanceCents: number;
+    orderCount: number;
+    itemCount: number;
+    avgOrderCents: number;
+    foodSubtotalCents: number;
+    deliveryFeesCents: number;
+    serviceFeesCents: number;
+    tipsCents: number;
+    totalOverheadCents: number;
+    overheadPct: number;
+    savingsCapturedCents: number;
+    status: "on_track" | "caution" | "over_limit";
+  };
+  currentMonthDailyBurn: DailyBurnPoint[];
+  pastThreeMonths: MonthlyBudgetSnapshot[];
+  fourMonthSeries: MonthlyBudgetSnapshot[];
+  threeMonthSummary: {
+    totalBudgetCents: number;
+    totalSpendCents: number;
+    avgMonthlySpendCents: number;
+    netVarianceCents: number;
+    monthsUnderBudget: number;
+    avgOrderCents: number;
+    totalOrders: number;
+  };
+  merchantTelemetry: StoreTelemetryRow[];
+  topOrderedItems: ItemTrendRow[];
+  weekdayPatterns: WeekdayPatternRow[];
+  recentOrders: GroceryReceipt[];
+}
+
 export interface GroceryAnalyticsOverview {
   timezone: string;
   todayDate: string; // YYYY-MM-DD
@@ -195,6 +269,7 @@ export interface GroceryAnalyticsOverview {
   geminiModel: string;
   hasDemoData: boolean;
   totalReceiptsCount: number;
+  gmailSync: GmailSyncStatus;
   currentMonthSummary: {
     spendCents: number;
     remainingCents: number;
@@ -230,4 +305,5 @@ export interface GroceryAnalyticsOverview {
   recurringItems: ItemTrendRow[];
   weekdayPatterns: WeekdayPatternRow[];
   recentReceipts: GroceryReceipt[];
+  doordash: DoorDashAnalyticsSection;
 }

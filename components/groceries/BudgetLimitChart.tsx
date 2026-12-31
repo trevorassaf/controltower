@@ -6,21 +6,40 @@ import { formatDollars, formatSignedDollars, formatWholeDollars } from "./format
 
 interface BudgetLimitChartProps {
   overview: GroceryAnalyticsOverview;
+  channel?: "grocery" | "doordash";
   onUpdateBudget: (dollars: number) => Promise<void>;
 }
 
 export function BudgetLimitChart({
   overview,
+  channel = "grocery",
   onUpdateBudget,
 }: BudgetLimitChartProps) {
+  const isDoorDash = channel === "doordash";
+  const budget = isDoorDash
+    ? overview.doordash.monthlyBudgetCents
+    : overview.monthlyBudgetCents;
+  const cur = isDoorDash
+    ? {
+        ...overview.doordash.currentMonthSummary,
+        tripCount: overview.doordash.currentMonthSummary.orderCount,
+        avgBasketCents: overview.doordash.currentMonthSummary.avgOrderCents,
+      }
+    : overview.currentMonthSummary;
+  const dailyBurn = isDoorDash
+    ? overview.doordash.currentMonthDailyBurn
+    : overview.currentMonthDailyBurn;
+  const series = isDoorDash
+    ? overview.doordash.fourMonthSeries
+    : overview.fourMonthSeries;
+
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const [isEditingBudget, setIsEditingBudget] = useState<boolean>(false);
   const [budgetDraft, setBudgetDraft] = useState<string>(
-    String(Math.round(overview.monthlyBudgetCents / 100))
+    String(Math.round(budget / 100))
   );
   const [isSavingBudget, setIsSavingBudget] = useState<boolean>(false);
 
-  const { currentMonthSummary: cur, monthlyBudgetCents: budget } = overview;
   const pct = cur.utilizationPct;
   const clampedPct = Math.min(100, Math.max(0, pct));
 
@@ -72,7 +91,8 @@ export function BudgetLimitChart({
       cur.spendCents * 1.15,
       cur.projectedEndOfMonthCents * 1.05
     );
-    return Math.max(budget, Math.ceil(peak / 25000) * 25000);
+    const step = budget <= 75_000 ? 10_000 : 25_000;
+    return Math.max(budget, Math.ceil(peak / step) * step);
   }, [budget, cur.projectedEndOfMonthCents, cur.spendCents]);
 
   const xForDay = (day: number) =>
@@ -81,7 +101,7 @@ export function BudgetLimitChart({
   const yForCents = (cents: number) =>
     padT + plotH - (Math.min(cents, yMaxCents) / Math.max(1, yMaxCents)) * plotH;
 
-  const burnUpToToday = overview.currentMonthDailyBurn.filter(
+  const burnUpToToday = dailyBurn.filter(
     (p) => p.day <= overview.dayOfMonth
   );
 
@@ -115,7 +135,7 @@ export function BudgetLimitChart({
 
   const activePoint =
     hoveredDay !== null
-      ? overview.currentMonthDailyBurn.find((d) => d.day === hoveredDay) ?? null
+      ? dailyBurn.find((d) => d.day === hoveredDay) ?? null
       : null;
 
   const tripDays = burnUpToToday.filter((d) => d.tripCount > 0);
@@ -142,12 +162,15 @@ export function BudgetLimitChart({
         <div>
           <div className="flex items-center gap-2 font-mono text-[9px] tracking-[0.2em] text-[#5e747c]">
             <span className="h-1.5 w-1.5 bg-[#3cc9e8]" />
-            <span>CH-01 // MONTHLY BUDGET PROXIMITY & BURN TRAJECTORY</span>
+            <span>
+              {isDoorDash
+                ? "DD-01 // DOORDASH BUDGET PROXIMITY & BURN TRAJECTORY"
+                : "CH-01 // MONTHLY BUDGET PROXIMITY & BURN TRAJECTORY"}
+            </span>
           </div>
           <h2 className="mt-1 font-sans text-lg font-medium tracking-[0.06em] text-[#e4f6fa]">
-            {overview.fourMonthSeries[overview.fourMonthSeries.length - 1]?.label ??
-              overview.currentMonth}{" "}
-            LIMIT TELEMETRY
+            {series[series.length - 1]?.label ?? overview.currentMonth}{" "}
+            {isDoorDash ? "DOORDASH LIMIT TELEMETRY" : "LIMIT TELEMETRY"}
           </h2>
         </div>
 
@@ -596,7 +619,8 @@ export function BudgetLimitChart({
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-[#4bd0ec]">
-                    TRIP +{formatDollars(activePoint.dailySpendCents)}
+                    {isDoorDash ? "ORDER" : "TRIP"} +
+                    {formatDollars(activePoint.dailySpendCents)}
                   </span>
                   <span className="text-[#ddf4f9]">
                     CUM {formatDollars(activePoint.cumulativeSpendCents)} (
@@ -611,11 +635,17 @@ export function BudgetLimitChart({
               <>
                 <span className="text-[#5e747c]">
                   {tripDays.length > 0
-                    ? "HOVER ANY TRIP NODE TO INSPECT CUMULATIVE BURN"
-                    : "UPLOAD YOUR FIRST RECEIPT THIS MONTH TO TRACK LIVE BURN TRAJECTORY"}
+                    ? isDoorDash
+                      ? "HOVER ANY ORDER NODE TO INSPECT CUMULATIVE BURN"
+                      : "HOVER ANY TRIP NODE TO INSPECT CUMULATIVE BURN"
+                    : isDoorDash
+                      ? "SYNC DOORDASH FROM GMAIL TO TRACK LIVE BURN TRAJECTORY"
+                      : "UPLOAD YOUR FIRST RECEIPT THIS MONTH TO TRACK LIVE BURN TRAJECTORY"}
                 </span>
                 <span className="text-[#789198]">
-                  {cur.tripCount} TRIPS · AVG BASKET {formatDollars(cur.avgBasketCents)}
+                  {cur.tripCount} {isDoorDash ? "ORDERS" : "TRIPS"} · AVG{" "}
+                  {isDoorDash ? "ORDER" : "BASKET"}{" "}
+                  {formatDollars(cur.avgBasketCents)}
                 </span>
               </>
             )}

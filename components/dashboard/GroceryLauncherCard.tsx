@@ -90,14 +90,25 @@ export function GroceryLauncherCard() {
         {overview && (
           <div className="flex items-center gap-3 font-mono text-[10px] tracking-[0.14em] text-[#789198]">
             <span>
+              DOORDASH{" "}
+              <span
+                className={
+                  overview.doordash.currentMonthSummary.overageCents > 0
+                    ? "text-[#ed6748]"
+                    : "chroma-teal"
+                }
+              >
+                {formatWholeDollars(
+                  overview.doordash.currentMonthSummary.spendCents
+                )}
+                /{formatWholeDollars(overview.doordash.monthlyBudgetCents)}
+              </span>
+            </span>
+            <span>
               3-MO ON TARGET{" "}
               <span className="chroma-teal">
                 {overview.threeMonthSummary.monthsUnderBudget}/3
               </span>
-            </span>
-            <span>
-              RECEIPTS{" "}
-              <span className="text-[#ddf4f9]">{overview.totalReceiptsCount}</span>
             </span>
           </div>
         )}

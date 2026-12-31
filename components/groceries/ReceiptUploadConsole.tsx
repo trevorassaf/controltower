@@ -8,6 +8,7 @@ import {
   type GroceryAnalyticsOverview,
   type GroceryCategory,
   type GroceryReceipt,
+  type PurchaseChannel,
 } from "@/lib/groceries/types";
 import { formatDollars } from "./format";
 
@@ -25,6 +26,7 @@ interface EditableItemRow {
 
 interface StagingReceiptDraft {
   draftId: string;
+  channel: PurchaseChannel;
   storeName: string;
   storeLocation: string;
   purchaseDate: string;
@@ -35,9 +37,13 @@ interface StagingReceiptDraft {
   paymentMethod: string;
   subtotalDollars: string;
   taxDollars: string;
+  deliveryFeeDollars: string;
+  serviceFeeDollars: string;
+  tipDollars: string;
   discountDollars: string;
   totalDollars: string;
   notes: string;
+  isTravel: boolean;
   imageFilename: string | null;
   imageMime: string | null;
   extractionSource: "gemini" | "manual";
@@ -75,6 +81,7 @@ function inputToCents(raw: string): number {
 function draftFromExtracted(d: ExtractedReceiptDraft): StagingReceiptDraft {
   return {
     draftId: makeClientId("draft"),
+    channel: "grocery",
     storeName: d.storeName,
     storeLocation: d.storeLocation,
     purchaseDate: d.purchaseDate,
@@ -85,9 +92,13 @@ function draftFromExtracted(d: ExtractedReceiptDraft): StagingReceiptDraft {
     paymentMethod: d.paymentMethod,
     subtotalDollars: centsToInput(d.subtotalCents),
     taxDollars: centsToInput(d.taxCents),
+    deliveryFeeDollars: "0.00",
+    serviceFeeDollars: "0.00",
+    tipDollars: "0.00",
     discountDollars: centsToInput(d.discountCents),
     totalDollars: centsToInput(d.totalCents),
     notes: d.notes,
+    isTravel: false,
     imageFilename: d.imageFilename,
     imageMime: d.imageMime,
     extractionSource: d.extractionSource,
@@ -110,6 +121,7 @@ function draftFromExtracted(d: ExtractedReceiptDraft): StagingReceiptDraft {
 function draftFromExistingReceipt(r: GroceryReceipt): StagingReceiptDraft {
   return {
     draftId: `edit-${r.id}`,
+    channel: r.channel,
     storeName: r.storeName,
     storeLocation: r.storeLocation,
     purchaseDate: r.purchaseDate,
@@ -120,9 +132,13 @@ function draftFromExistingReceipt(r: GroceryReceipt): StagingReceiptDraft {
     paymentMethod: r.paymentMethod,
     subtotalDollars: centsToInput(r.subtotalCents),
     taxDollars: centsToInput(r.taxCents),
+    deliveryFeeDollars: centsToInput(r.deliveryFeeCents),
+    serviceFeeDollars: centsToInput(r.serviceFeeCents),
+    tipDollars: centsToInput(r.tipCents),
     discountDollars: centsToInput(r.discountCents),
     totalDollars: centsToInput(r.totalCents),
     notes: r.notes,
+    isTravel: r.isTravel,
     imageFilename: r.imageFilename,
     imageMime: r.imageMime,
     extractionSource: r.extractionSource === "manual" ? "manual" : "gemini",
@@ -145,6 +161,7 @@ function draftFromExistingReceipt(r: GroceryReceipt): StagingReceiptDraft {
 function createBlankManualDraft(todayDate: string): StagingReceiptDraft {
   return {
     draftId: makeClientId("draft"),
+    channel: "grocery",
     storeName: "",
     storeLocation: "",
     purchaseDate: todayDate,
@@ -155,9 +172,13 @@ function createBlankManualDraft(todayDate: string): StagingReceiptDraft {
     paymentMethod: "",
     subtotalDollars: "0.00",
     taxDollars: "0.00",
+    deliveryFeeDollars: "0.00",
+    serviceFeeDollars: "0.00",
+    tipDollars: "0.00",
     discountDollars: "0.00",
     totalDollars: "0.00",
     notes: "",
+    isTravel: false,
     imageFilename: null,
     imageMime: null,
     extractionSource: "manual",
@@ -181,6 +202,7 @@ function createBlankManualDraft(todayDate: string): StagingReceiptDraft {
 
 function buildSavePayload(draft: StagingReceiptDraft) {
   return {
+    channel: draft.channel,
     storeName: draft.storeName.trim(),
     storeLocation: draft.storeLocation.trim(),
     purchaseDate: draft.purchaseDate,
@@ -188,9 +210,13 @@ function buildSavePayload(draft: StagingReceiptDraft) {
     paymentMethod: draft.paymentMethod.trim(),
     subtotalCents: inputToCents(draft.subtotalDollars),
     taxCents: inputToCents(draft.taxDollars),
+    deliveryFeeCents: inputToCents(draft.deliveryFeeDollars),
+    serviceFeeCents: inputToCents(draft.serviceFeeDollars),
+    tipCents: inputToCents(draft.tipDollars),
     discountCents: inputToCents(draft.discountDollars),
     totalCents: inputToCents(draft.totalDollars),
     notes: draft.notes.trim(),
+    isTravel: draft.isTravel,
     imageFilename: draft.imageFilename,
     imageMime: draft.imageMime,
     extractionSource: draft.extractionSource,
@@ -1318,22 +1344,39 @@ export function ReceiptUploadConsole({
                   </div>
                 </div>
 
-                {/* Notes */}
-                <label className="flex flex-col gap-1 font-mono text-[9px] tracking-[0.14em] text-[#6d848c]">
-                  TRIP NOTES
-                  <input
-                    type="text"
-                    value={activeDraft.notes}
-                    onChange={(e) =>
-                      updateActiveDraft((d) => ({
-                        ...d,
-                        notes: e.target.value,
-                      }))
-                    }
-                    placeholder="Optional trip context (e.g. hosting dinner, bulk stock-up)..."
-                    className="border border-[#3cc9e8]/25 bg-[#06090c] px-2.5 py-1.5 font-sans text-xs text-[#ddf4f9] focus:border-[#3cc9e8] focus:outline-none"
-                  />
-                </label>
+                {/* Notes & Travel Exclusion Toggle */}
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <label className="flex flex-1 flex-col gap-1 font-mono text-[9px] tracking-[0.14em] text-[#6d848c]">
+                    TRIP NOTES
+                    <input
+                      type="text"
+                      value={activeDraft.notes}
+                      onChange={(e) =>
+                        updateActiveDraft((d) => ({
+                          ...d,
+                          notes: e.target.value,
+                        }))
+                      }
+                      placeholder="Optional trip context (e.g. hosting dinner, bulk stock-up)..."
+                      className="border border-[#3cc9e8]/25 bg-[#06090c] px-2.5 py-1.5 font-sans text-xs text-[#ddf4f9] focus:border-[#3cc9e8] focus:outline-none"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center gap-2 border border-[#3cc9e8]/25 bg-[#06090c] px-3 py-1.5 font-mono text-[10px] text-[#ddf4f9]">
+                    <input
+                      type="checkbox"
+                      checked={activeDraft.isTravel}
+                      onChange={(e) =>
+                        updateActiveDraft((d) => ({
+                          ...d,
+                          isTravel: e.target.checked,
+                        }))
+                      }
+                      className="accent-[#3cc9e8]"
+                    />
+                    <span>TRAVEL PURCHASE (EXCLUDE FROM BUDGET)</span>
+                  </label>
+                </div>
               </div>
             </div>
           </section>

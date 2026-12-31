@@ -23,6 +23,7 @@ export interface OAuthTxPayload {
   codeVerifier: string;
   next: string;
   driveSync?: boolean;
+  gmailSync?: boolean;
   exp: number;
 }
 
@@ -129,7 +130,7 @@ export function verifySessionToken(token: string | undefined): SessionUser | nul
 
 export function createOAuthTxToken(
   next: string,
-  options?: { driveSync?: boolean }
+  options?: { driveSync?: boolean; gmailSync?: boolean }
 ): {
   token: string;
   payload: OAuthTxPayload;
@@ -149,6 +150,7 @@ export function createOAuthTxToken(
     codeVerifier,
     next: sanitizeNextPath(next),
     driveSync: options?.driveSync ? true : undefined,
+    gmailSync: options?.gmailSync ? true : undefined,
     exp: Math.floor(Date.now() / 1000) + OAUTH_TX_TTL_SECONDS,
   };
 
@@ -215,13 +217,23 @@ export function buildGoogleAuthUrl(params: {
   nonce: string;
   codeChallenge: string;
   driveSync?: boolean;
+  gmailSync?: boolean;
 }): string {
   const clientId = getEnv("GOOGLE_CLIENT_ID");
   const redirectUri = `${params.origin}/api/auth/google/callback`;
 
-  const scopes = params.driveSync
-    ? "openid email profile https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets"
-    : "openid email profile";
+  const scopeParts = ["openid", "email", "profile"];
+  if (params.driveSync) {
+    scopeParts.push(
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/spreadsheets"
+    );
+  }
+  if (params.gmailSync) {
+    scopeParts.push("https://www.googleapis.com/auth/gmail.readonly");
+  }
+  const scopes = scopeParts.join(" ");
+  const needsOfflineSync = Boolean(params.driveSync || params.gmailSync);
 
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.searchParams.set("client_id", clientId);
@@ -232,7 +244,7 @@ export function buildGoogleAuthUrl(params: {
   url.searchParams.set("nonce", params.nonce);
   url.searchParams.set("code_challenge", params.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
-  if (params.driveSync) {
+  if (needsOfflineSync) {
     url.searchParams.set("access_type", "offline");
     url.searchParams.set("include_granted_scopes", "true");
     url.searchParams.set("prompt", "consent");
